@@ -1,0 +1,15 @@
+spring:
+  flyway:
+    enabled: false
+  jpa:
+    hibernate:
+      ddl-auto: none
+
+app:
+  ai:
+    provider: mock
+
+logging:
+  level:
+    root: WARN
+    com.aims: INFO

@@ -1,0 +1,85 @@
+# AI_Invoice_Management_System - Base Infrastructure Compose
+# Note: Only foundational infrastructure services (PostgreSQL, MinIO) are defined.
+# Backend and Frontend services are scaffolded as commented templates for future implementation.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aims-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aims_db}
+      POSTGRES_USER: ${POSTGRES_USER:-aims_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_postgres_password}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - aims_postgres_data:/var/lib/postgresql/data
+    networks:
+      - aims-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aims_user} -d ${POSTGRES_DB:-aims_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: aims-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-change_me_minio_user}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_minio_password}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - aims_minio_data:/data
+    networks:
+      - aims-network
+
+  # ----------------------------------------------------------------------------
+  # Backend service (uncomment and configure during implementation phase)
+  # ----------------------------------------------------------------------------
+  # backend:
+  #   build:
+  #     context: ./backend
+  #     dockerfile: Dockerfile
+  #   container_name: aims-backend
+  #   restart: unless-stopped
+  #   env_file:
+  #     - .env
+  #   ports:
+  #     - "${BACKEND_PORT:-8080}:8080"
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     minio:
+  #       condition: service_started
+  #   networks:
+  #     - aims-network
+
+  # ----------------------------------------------------------------------------
+  # Frontend service (uncomment and configure during implementation phase)
+  # ----------------------------------------------------------------------------
+  # frontend:
+  #   build:
+  #     context: ./frontend
+  #     dockerfile: Dockerfile
+  #   container_name: aims-frontend
+  #   restart: unless-stopped
+  #   ports:
+  #     - "${FRONTEND_PORT:-5173}:80"
+  #   depends_on:
+  #     - backend
+  #   networks:
+  #     - aims-network
+
+volumes:
+  aims_postgres_data:
+  aims_minio_data:
+
+networks:
+  aims-network:
+    driver: bridge

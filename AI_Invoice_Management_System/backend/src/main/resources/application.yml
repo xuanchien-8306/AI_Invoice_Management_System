@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: aims-backend
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:aims_db}
+    username: ${POSTGRES_USER:aims_user}
+    password: ${POSTGRES_PASSWORD:change_me_postgres_password}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${BACKEND_PORT:8080}
+
+app:
+  security:
+    jwt:
+      secret: ${JWT_SECRET:change_me_use_at_least_256_bit_secret_key_for_local_dev_only}
+      access-token-expiration-minutes: ${JWT_ACCESS_TOKEN_EXPIRATION_MINUTES:15}
+      refresh-token-expiration-days: ${JWT_REFRESH_TOKEN_EXPIRATION_DAYS:7}
+    cors:
+      allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  storage:
+    minio:
+      endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+      access-key: ${MINIO_ROOT_USER:change_me_minio_user}
+      secret-key: ${MINIO_ROOT_PASSWORD:change_me_minio_password}
+      bucket-name: ${MINIO_BUCKET_NAME:aims-invoices-private}
+      presigned-url-expiry-minutes: ${MINIO_PRESIGNED_URL_EXPIRY_MINUTES:5}
+  ai:
+    provider: ${AI_PROVIDER:mock}
+    monthly-budget-usd: ${AI_MONTHLY_BUDGET_USD:0}
+    monthly-call-limit: ${AI_MONTHLY_CALL_LIMIT:1000}
