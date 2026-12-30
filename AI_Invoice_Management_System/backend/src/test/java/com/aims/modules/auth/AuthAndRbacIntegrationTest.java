@@ -19,6 +19,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -53,12 +54,20 @@ class AuthAndRbacIntegrationTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     private User adminUser;
     private User accountantUser;
     private User managerUser;
 
     @BeforeEach
     void setUp() {
+        jdbcTemplate.execute("DELETE FROM supplier_bank_accounts");
+        jdbcTemplate.execute("DELETE FROM suppliers");
+        jdbcTemplate.execute("DELETE FROM audit_logs");
+        jdbcTemplate.execute("UPDATE company_profile SET updated_by = NULL");
+        jdbcTemplate.execute("UPDATE system_configurations SET updated_by = NULL");
         refreshTokenRepository.deleteAll();
         userRepository.deleteAll();
 
