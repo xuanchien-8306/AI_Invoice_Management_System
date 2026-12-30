@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { BreadcrumbItem, NotificationItem } from '../../types/common';
+import { useAuth } from '../../features/auth/context/AuthContext';
 import { Icon } from '../ui/Icon';
+import { Button } from '../ui/Button';
 
 interface HeaderProps {
   title: string;
@@ -11,6 +13,12 @@ interface HeaderProps {
   onMarkAllRead: () => void;
 }
 
+const roleLabelMap = {
+  ADMIN: 'Quản trị hệ thống',
+  ACCOUNTANT: 'Kế toán viên',
+  MANAGER: 'Quản lý duyệt chi',
+};
+
 export function Header({
   title,
   breadcrumbs,
@@ -19,6 +27,8 @@ export function Header({
   onMarkAllRead,
 }: HeaderProps) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { user, isAuthenticated, logout } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
 
@@ -29,6 +39,17 @@ export function Header({
     const q = searchQuery.trim();
     navigate(q ? `/invoices?q=${encodeURIComponent(q)}` : '/invoices');
   };
+
+  const displayName = user?.fullName || 'Chưa đăng nhập';
+  const displayRole = user ? roleLabelMap[user.role] : 'Chế độ xem nhanh';
+  const initials = user
+    ? user.fullName
+        .split(/\s+/)
+        .slice(-2)
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase()
+    : 'KH';
 
   return (
     <header className="h-16 bg-surface-card border-b border-outline-subtle px-4 lg:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
@@ -155,23 +176,46 @@ export function Header({
           )}
         </div>
 
-        {/* User Avatar */}
+        {/* User Avatar & Auth Action */}
         <div className="flex items-center gap-2.5 pl-2 border-l border-outline-subtle">
           <div
             role="img"
-            aria-label="Nguyễn Minh Anh"
+            aria-label={displayName}
             className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary-soft text-on-primary-soft font-label text-label-md shrink-0"
           >
-            MA
+            {initials}
           </div>
           <div className="hidden xl:flex flex-col">
             <span className="font-label text-label-lg text-on-surface leading-tight">
-              Nguyễn Minh Anh
+              {displayName}
             </span>
             <span className="font-label text-label-md text-on-surface-muted leading-tight">
-              Kế toán trưởng
+              {displayRole}
             </span>
           </div>
+          {isAuthenticated ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="logout"
+              title="Đăng xuất"
+              onClick={async () => {
+                await logout();
+                navigate('/login');
+              }}
+            >
+              <span className="hidden sm:inline">Đăng xuất</span>
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon="login"
+              onClick={() => navigate('/login', { state: { from: location.pathname } })}
+            >
+              Đăng nhập
+            </Button>
+          )}
         </div>
       </div>
     </header>

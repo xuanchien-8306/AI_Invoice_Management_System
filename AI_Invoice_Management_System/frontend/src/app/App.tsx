@@ -1,8 +1,10 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '../components/ui/Toast';
 import { AppStoreProvider } from '../services/mock/mockStore';
+import { AuthProvider } from '../features/auth/context/AuthContext';
 import { AppLayout } from '../components/layout/AppLayout';
 import { NotFoundPage } from '../components/layout/NotFoundPage';
+import { LoginPage } from '../features/auth/pages/LoginPage';
 import { DashboardPage } from '../features/dashboard/pages/DashboardPage';
 import { InvoicesListPage } from '../features/invoices/pages/InvoicesListPage';
 import { InvoiceUploadPage } from '../features/invoices/pages/InvoiceUploadPage';
@@ -22,49 +24,59 @@ import { SettingsPage } from '../features/settings/pages/SettingsPage';
 export function App() {
   return (
     <ToastProvider>
-      <AppStoreProvider>
-        <BrowserRouter>
-          <AppLayout>
+      <AuthProvider>
+        <AppStoreProvider>
+          <BrowserRouter>
             <Routes>
-              <Route path="/" element={<DashboardPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route
+                path="/*"
+                element={
+                  <AppLayout>
+                    <Routes>
+                      <Route path="/" element={<DashboardPage />} />
 
-              {/* Invoices (4 Stitch screens) */}
-              <Route path="/invoices" element={<InvoicesListPage />} />
-              <Route path="/invoices/upload" element={<InvoiceUploadPage />} />
-              <Route path="/invoices/:id" element={<InvoiceReviewPage />} />
-              <Route path="/invoices/:id/ai-result" element={<AiResultPage />} />
+                      {/* Invoices */}
+                      <Route path="/invoices" element={<InvoicesListPage />} />
+                      <Route path="/invoices/upload" element={<InvoiceUploadPage />} />
+                      <Route path="/invoices/:id" element={<InvoiceReviewPage />} />
+                      <Route path="/invoices/:id/ai-result" element={<AiResultPage />} />
 
-              {/* Suppliers (3 Stitch screens) */}
-              <Route path="/suppliers" element={<SuppliersListPage />} />
-              <Route path="/suppliers/new" element={<SupplierFormPage />} />
-              <Route path="/suppliers/:id" element={<SupplierDetailPage />} />
-              <Route path="/suppliers/:id/edit" element={<SupplierFormPage />} />
+                      {/* Suppliers (Connected to real Backend API) */}
+                      <Route path="/suppliers" element={<SuppliersListPage />} />
+                      <Route path="/suppliers/new" element={<SupplierFormPage />} />
+                      <Route path="/suppliers/:id" element={<SupplierDetailPage />} />
+                      <Route path="/suppliers/:id/edit" element={<SupplierFormPage />} />
 
-              {/* Approvals (2 Stitch screens) */}
-              <Route path="/approvals" element={<ApprovalsListPage />} />
-              <Route path="/approvals/:id" element={<ApprovalDetailPage />} />
+                      {/* Approvals */}
+                      <Route path="/approvals" element={<ApprovalsListPage />} />
+                      <Route path="/approvals/:id" element={<ApprovalDetailPage />} />
 
-              {/* Payments */}
-              <Route path="/payments" element={<PaymentsPage />} />
+                      {/* Payments */}
+                      <Route path="/payments" element={<PaymentsPage />} />
 
-              {/* Reports (4 Stitch screens via tabs) */}
-              <Route path="/reports" element={<ReportsPage />} />
+                      {/* Reports */}
+                      <Route path="/reports" element={<ReportsPage />} />
 
-              {/* Audit Log */}
-              <Route path="/audit" element={<AuditLogPage />} />
+                      {/* Audit Log */}
+                      <Route path="/audit" element={<AuditLogPage />} />
 
-              {/* Users & RBAC */}
-              <Route path="/users" element={<UsersPage />} />
+                      {/* Users & RBAC */}
+                      <Route path="/users" element={<UsersPage />} />
 
-              {/* System Settings */}
-              <Route path="/settings" element={<SettingsPage />} />
+                      {/* System Settings (Connected to real Backend API) */}
+                      <Route path="/settings" element={<SettingsPage />} />
 
-              {/* 404 */}
-              <Route path="*" element={<NotFoundPage />} />
+                      {/* 404 */}
+                      <Route path="*" element={<NotFoundPage />} />
+                    </Routes>
+                  </AppLayout>
+                }
+              />
             </Routes>
-          </AppLayout>
-        </BrowserRouter>
-      </AppStoreProvider>
+          </BrowserRouter>
+        </AppStoreProvider>
+      </AuthProvider>
     </ToastProvider>
   );
 }
