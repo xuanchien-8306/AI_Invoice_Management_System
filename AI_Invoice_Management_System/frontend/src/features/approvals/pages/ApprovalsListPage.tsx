@@ -1,26 +1,67 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAppStore } from '../../../services/mock/mockStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../services/api/apiClient';
+import { invoiceApi, type InvoiceSummaryDto } from '../../../services/api/invoiceApi';
 import { formatDate, formatVnd } from '../../../utils/format';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
-import { ApprovalStatusBadge, StatusBadge } from '../../../components/ui/Badge';
-import { EmptyState } from '../../../components/ui/States';
+import { ApprovalStatusBadge, PaymentStatusBadge } from '../../../components/ui/Badge';
+import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/States';
 
 export function ApprovalsListPage() {
   const navigate = useNavigate();
-  const { invoices } = useAppStore();
+  const { isAuthenticated } = useAuth();
   const [tab, setTab] = useState<'PENDING' | 'HISTORY'>('PENDING');
 
-  const pending = invoices.filter((i) => i.approvalStatus === 'PENDING_APPROVAL');
-  const history = invoices.filter(
-    (i) =>
-      i.approvalStatus === 'APPROVED' ||
-      i.approvalStatus === 'REJECTED' ||
-      i.approvalStatus === 'REVISION_REQUESTED'
-  );
+  const [pending, setPending] = useState<InvoiceSummaryDto[]>([]);
+  const [history, setHistory] = useState<InvoiceSummaryDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const loadData = useCallback(async () => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const [pendingRes, approvedRes, revRes, rejectedRes] = await Promise.all([
+        invoiceApi.listInvoices({ approvalStatus: 'PENDING_APPROVAL', page: 0, size: 50 }),
+        invoiceApi.listInvoices({ approvalStatus: 'APPROVED', page: 0, size: 50 }),
+        invoiceApi.listInvoices({ approvalStatus: 'REVISION_REQUESTED', page: 0, size: 50 }),
+        invoiceApi.listInvoices({ approvalStatus: 'REJECTED', page: 0, size: 50 }),
+      ]);
+      setPending(pendingRes.items);
+      setHistory([...approvedRes.items, ...revRes.items, ...rejectedRes.items]);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Không tải được danh sách phê duyệt.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  if (!isAuthenticated) {
+    return (
+      <EmptyState
+        icon="lock"
+        title="Vui lòng đăng nhập"
+        description="Đăng nhập bằng tài khoản Kế toán hoặc Quản lý để xem danh sách phê duyệt."
+        action={<Button onClick={() => navigate('/login')}>Đăng nhập</Button>}
+      />
+    );
+  }
+
+  if (loading) return <LoadingState message="Đang tải danh sách phê duyệt..." />;
+  if (error) return <ErrorState description={error} onRetry={loadData} />;
+
   const rows = tab === 'PENDING' ? pending : history;
-  const pendingTotal = pending.reduce((sum, i) => sum + i.totalAmount, 0);
+  const pendingTotal = pending.reduce((sum, i) => sum + (i.totalAmount ?? 0), 0);
 
   return (
     <div className="flex flex-col gap-5">
@@ -76,11 +117,9 @@ export function ApprovalsListPage() {
           </span>
         </Card>
         <Card className="flex flex-col gap-1">
-          <span className="font-label text-label-md text-on-surface-muted">
-            Có cảnh báo / giải trình
-          </span>
+          <span className="font-label text-label-md text-on-surface-muted">Hóa đơn đã xử lý</span>
           <span className="font-headline text-headline-lg text-on-surface tabular-nums">
-            {pending.filter((i) => i.alerts.length > 0).length} hóa đơn
+            {history.length}
           </span>
         </Card>
       </div>
@@ -88,86 +127,58 @@ export function ApprovalsListPage() {
       {rows.length === 0 ? (
         <EmptyState
           icon="fact_check"
-          title="Không có hóa đơn chờ phê duyệt"
-          description="Tất cả hóa đơn đã trình duyệt đều đã được xử lý."
-          action={
-            <Button variant="secondary" onClick={() => navigate('/invoices')}>
-              Xem danh sách hóa đơn
-            </Button>
+          title={tab === 'PENDING' ? 'Không có hóa đơn chờ phê duyệt' : 'Chưa có lịch sử phê duyệt'}
+          description={
+            tab === 'PENDING'
+              ? 'Tất cả hóa đơn đã được xử lý hoặc chưa có hóa đơn mới được trình duyệt.'
+              : 'Các hóa đơn đã phê duyệt, yêu cầu chỉnh sửa hoặc từ chối sẽ hiển thị tại đây.'
           }
         />
       ) : (
-        <Card>
+        <Card className="p-0 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-outline-subtle bg-surface">
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Mã hóa đơn
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Nhà cung cấp
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Người trình duyệt
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                    Tổng tiền
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Cảnh báo / Giải trình
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Trạng thái
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                    Thao tác
-                  </th>
+                  <th className="py-3 px-4 font-label text-label-md text-on-surface-muted">Số hóa đơn</th>
+                  <th className="py-3 px-4 font-label text-label-md text-on-surface-muted">Nhà cung cấp</th>
+                  <th className="py-3 px-4 font-label text-label-md text-on-surface-muted">Ngày lập / Hạn TT</th>
+                  <th className="py-3 px-4 font-label text-label-md text-on-surface-muted text-right">Tổng tiền</th>
+                  <th className="py-3 px-4 font-label text-label-md text-on-surface-muted">Trạng thái</th>
+                  <th className="py-3 px-4 font-label text-label-md text-on-surface-muted text-right">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-subtle">
                 {rows.map((inv) => (
                   <tr key={inv.id} className="hover:bg-surface">
-                    <td className="py-3 px-3 whitespace-nowrap">
+                    <td className="py-3 px-4">
                       <Link
                         to={`/approvals/${inv.id}`}
-                        className="font-label text-label-lg text-primary hover:underline tabular-nums block"
+                        className="font-label text-label-lg text-primary hover:underline"
                       >
-                        {inv.code}
+                        {inv.invoiceSeries ? `${inv.invoiceSeries} / ${inv.invoiceNumber ?? '—'}` : `#${inv.id.slice(0, 8)}`}
                       </Link>
-                      <span className="font-body text-[12px] text-on-surface-muted tabular-nums">
-                        Hạn TT: {formatDate(inv.dueDate)}
-                      </span>
                     </td>
-                    <td className="py-3 px-3">
-                      <p className="font-label text-label-md text-on-surface">{inv.supplierName}</p>
-                      <p className="font-body text-[12px] text-on-surface-muted">
-                        {inv.expenseCategory}
-                      </p>
+                    <td className="py-3 px-4 text-body-sm text-on-surface">
+                      <div>{inv.supplierName ?? '—'}</div>
+                      <div className="text-xs text-on-surface-muted">{inv.sellerTaxCode ?? ''}</div>
                     </td>
-                    <td className="py-3 px-3 font-body text-body-sm">
-                      {inv.submittedBy || inv.createdBy}
+                    <td className="py-3 px-4 text-body-sm text-on-surface-muted tabular-nums">
+                      <div>{inv.issueDate ? formatDate(inv.issueDate) : '—'}</div>
+                      <div className="text-xs">Hạn: {inv.dueDate ? formatDate(inv.dueDate) : '—'}</div>
                     </td>
-                    <td className="py-3 px-3 text-right font-label text-label-lg tabular-nums whitespace-nowrap">
+                    <td className="py-3 px-4 text-right font-label text-label-lg text-on-surface tabular-nums">
                       {formatVnd(inv.totalAmount)}
                     </td>
-                    <td className="py-3 px-3">
-                      {inv.alerts.length > 0 ? (
-                        <StatusBadge
-                          label={`${inv.alerts.length} lưu ý cần xem`}
-                          tone="warning"
-                          icon="warning"
-                        />
-                      ) : (
-                        <StatusBadge label="Không có ngoại lệ" tone="success" icon="check_circle" />
-                      )}
+                    <td className="py-3 px-4">
+                      <div className="flex flex-wrap gap-1.5">
+                        <ApprovalStatusBadge status={inv.approvalStatus} />
+                        <PaymentStatusBadge status={inv.paymentStatus} />
+                      </div>
                     </td>
-                    <td className="py-3 px-3">
-                      <ApprovalStatusBadge status={inv.approvalStatus} />
-                    </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                    <td className="py-3 px-4 text-right">
                       <Button size="sm" onClick={() => navigate(`/approvals/${inv.id}`)}>
-                        {inv.approvalStatus === 'PENDING_APPROVAL' ? 'Xem & Duyệt' : 'Xem chi tiết'}
+                        {inv.approvalStatus === 'PENDING_APPROVAL' ? 'Xem & Duyệt' : 'Chi tiết'}
                       </Button>
                     </td>
                   </tr>

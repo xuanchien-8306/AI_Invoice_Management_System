@@ -134,3 +134,51 @@ Tài liệu này theo dõi tiến độ triển khai thực tế của dự án 
 ### 4. Công việc tiếp theo
 
 - **Giai đoạn 5:** Approval Workflow (SoD — chống tự phê duyệt, khóa dữ liệu sau duyệt, Revoke Approval) và Payment Management (thanh toán nhiều đợt, Idempotency-Key, khóa bi quan/lạc quan, Void Payment).
+
+
+---
+
+## Giai đoạn 5 — Approval Workflow (SoD) + Payment Management (HOÀN THÀNH — 2026-12-31)
+
+### 1. Chức năng đã hoàn thành
+
+- **Backend Approval Workflow (`com.aims.modules.approval`):**
+  - Đọc quy tắc phê duyệt động theo giá trị hóa đơn và thứ tự bước từ bảng `approval_rules`, lưu đầy đủ từng vòng/bước duyệt trong `approval_steps` (hỗ trợ nhiều cấp duyệt theo cấu hình).
+  - **Cổng trình duyệt (`submit`):** Bắt buộc `processing_status = VERIFIED`, chạy lại đối soát 3 lớp và chặn tuyệt đối nếu còn `HARD_BLOCK` (`422 RECONCILIATION_HARD_BLOCK`) hoặc `SOFT_OVERRIDE` chưa giải trình (`422 RECONCILIATION_SOFT_OVERRIDE_REQUIRED`).
+  - **Separation of Duties (SoD):** Chặn tuyệt đối tại Backend (`403 SOD_SELF_APPROVAL_FORBIDDEN`) khi `actorId == created_by` hoặc `actorId == submitted_by`.
+  - Hỗ trợ `APPROVE`, `REQUEST_REVISION` (lý do ≥ 10 ký tự), `REJECT` (lý do ≥ 10 ký tự), và `REVOKE_APPROVAL` (chỉ `MANAGER`, chỉ khi `APPROVED` và `UNPAID`, lý do ≥ 10 ký tự, trả về `REVISION_REQUESTED`).
+  - **Khóa dữ liệu tài chính sau phê duyệt:** Chặn chỉnh sửa hóa đơn (`409 INVOICE_APPROVED_LOCKED`) và chặn áp dụng lại AI (`409 INVOICE_LOCKED`) ở Backend.
+  - Lưu ảnh chụp phiên bản (`invoice_revisions` với `SUBMITTED`, `REVISION_RESUBMITTED`, `APPROVED`, `REVOKED`) và ghi `AuditService` mức `HIGH_SENSITIVITY`.
+- **Backend Payment Management (`com.aims.modules.payment`):**
+  - Hỗ trợ thanh toán toàn bộ hoặc nhiều đợt (`UNPAID` → `PARTIALLY_PAID` → `PAID`), chỉ cho phép với hóa đơn đã `APPROVED`.
+  - **Concurrency (Khóa đồng thời):** Dùng Pessimistic Write Lock (`SELECT ... FOR UPDATE` qua `InvoiceRepository.findByIdForUpdate`) kết hợp `@Version` và ràng buộc DB `CHECK (paid_amount <= total_amount)` đảm bảo 2 request thanh toán đồng thời không bao giờ làm vượt số dư hóa đơn.
+  - **Idempotency:** Bắt buộc header `Idempotency-Key` (unique constraint ở PostgreSQL); retry cùng key + cùng payload trả `200 OK` (`idempotentReplay=true`) không tạo bản ghi trùng; cùng key nhưng khác payload trả `409 IDEMPOTENCY_KEY_CONFLICT`.
+  - **Cảnh báo nghiệp vụ:** Đọc ngưỡng `non_cash_payment_threshold_vnd` từ `system_configurations` (không hardcode); bật `422 PAYMENT_WARNING_CONFIRMATION_REQUIRED` khi thanh toán `CASH` vượt ngưỡng hoặc chuyển khoản vào STK NCC chưa `VERIFIED` nếu chưa xác nhận `confirmWarning=true`.
+  - **Void Payment:** Không xóa vật lý; chuyển trạng thái `VOIDED` kèm lý do ≥ 10 ký tự, tự động tính lại `paid_amount`, `remaining_amount`, `payment_status` và ghi `AuditService`.
+- **Database Migration:** Tái sử dụng 100% các bảng `approval_rules`, `approval_steps`, `payments` trong `V5__init_approval_payment_audit_notif.sql`, không cần tạo migration mới; xác minh `ddl-auto=validate` trên PostgreSQL 16.
+- **Frontend:**
+  - Tạo [approvalPaymentApi.ts](../../frontend/src/services/api/approvalPaymentApi.ts).
+  - Kết nối API thật (bỏ Mock Store) cho [ApprovalsListPage.tsx](../../frontend/src/features/approvals/pages/ApprovalsListPage.tsx), [ApprovalDetailPage.tsx](../../frontend/src/features/approvals/pages/ApprovalDetailPage.tsx), [PaymentsPage.tsx](../../frontend/src/features/payments/pages/PaymentsPage.tsx), và thêm nút **Trình duyệt hóa đơn** trên [InvoiceReviewPage.tsx](../../frontend/src/features/invoices/pages/InvoiceReviewPage.tsx).
+
+### 2. API đã triển khai
+
+- `POST /api/v1/invoices/{invoiceId}/submit` — Trình duyệt hóa đơn (`ACCOUNTANT`).
+- `POST /api/v1/invoices/{invoiceId}/approve` — Phê duyệt hóa đơn có kiểm tra SoD (`MANAGER`).
+- `POST /api/v1/invoices/{invoiceId}/request-revision` — Yêu cầu chỉnh sửa (`MANAGER`).
+- `POST /api/v1/invoices/{invoiceId}/reject` — Từ chối hóa đơn (`MANAGER`).
+- `POST /api/v1/invoices/{invoiceId}/revoke-approval` — Thu hồi phê duyệt khi `UNPAID` (`MANAGER`).
+- `GET /api/v1/invoices/{invoiceId}/approvals` — Lịch sử các vòng/bước phê duyệt (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/approval-rules` — Danh sách quy tắc phê duyệt đang hoạt động (`ADMIN`, `ACCOUNTANT`, `MANAGER`).
+- `POST /api/v1/invoices/{invoiceId}/payments` (Header `Idempotency-Key`) — Ghi nhận thanh toán (`ACCOUNTANT`).
+- `GET /api/v1/invoices/{invoiceId}/payments` — Danh sách các đợt thanh toán của hóa đơn (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/payments` — Danh sách toàn bộ giao dịch thanh toán có lọc & phân trang (`ACCOUNTANT`, `MANAGER`).
+- `POST /api/v1/payments/{paymentId}/void` — Hủy bút toán thanh toán (`ACCOUNTANT`).
+
+### 3. Kết quả kiểm thử
+
+- **Backend Unit + Integration + Concurrency Tests (PostgreSQL 16 thật `aims_test` + Flyway V1–V7 + `ddl-auto=validate`):** `30/30 PASSED` (`BUILD SUCCESSFUL`), gồm `ApprovalAndPaymentIntegrationTest` kiểm thử xuyên suốt: Submit → RBAC → SoD self-approval blocked → Request Revision → Re-submit → Approve → Financial Data Lock → Revoke Approval → Payment Warnings → Multi-Installment 100M (30M + 20M + 50M) → Idempotency Retry & Conflict → Void Payment → **Real 2-Thread Concurrent Payment Pessimistic Lock test** (1 thành công, 1 bị chặn `PAYMENT_EXCEEDS_REMAINING`).
+- **Frontend Production Build:** `npx tsc -b && npm run build` — PASS (0 lỗi).
+
+### 4. Công việc tiếp theo
+
+- **Giai đoạn 6:** Dashboard KPI thật, Báo cáo nghiệp vụ (AP Aging, Chi phí, VAT đầu vào, Tổng hợp NCC + xuất Excel/CSV), Nhật ký kiểm toán (Audit Log UI), và Thông báo (Notifications).

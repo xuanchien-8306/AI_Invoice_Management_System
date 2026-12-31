@@ -1,6 +1,16 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useAppStore } from '../../../services/mock/mockStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../services/api/apiClient';
+import { invoiceApi, type InvoiceDetailDto } from '../../../services/api/invoiceApi';
+import {
+  approvalPaymentApi,
+  type InvoiceApprovalHistoryDto,
+} from '../../../services/api/approvalPaymentApi';
+import {
+  aiReconciliationApi,
+  type InvoiceReconciliationDto,
+} from '../../../services/api/aiReconciliationApi';
 import { formatDate, formatVnd } from '../../../utils/format';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
@@ -11,314 +21,275 @@ import {
   StatusBadge,
 } from '../../../components/ui/Badge';
 import { ConfirmDialog } from '../../../components/ui/Modal';
-import { EmptyState } from '../../../components/ui/States';
-import { Icon } from '../../../components/ui/Icon';
+import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/States';
 import { useToast } from '../../../components/ui/Toast';
 
 export function ApprovalDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { invoices, currentUser, decideApproval, revokeApproval } = useAppStore();
+  const { user, isAuthenticated } = useAuth();
   const { showToast } = useToast();
+  const isManager = user?.role === 'MANAGER';
 
-  const invoice = invoices.find((i) => i.id === id) ?? invoices[0];
+  const [invoice, setInvoice] = useState<InvoiceDetailDto | null>(null);
+  const [history, setHistory] = useState<InvoiceApprovalHistoryDto | null>(null);
+  const [reconciliation, setReconciliation] = useState<InvoiceReconciliationDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const [dialogType, setDialogType] = useState<
-    null | 'APPROVE' | 'REVISION_REQUESTED' | 'REJECTED' | 'REVOKE'
-  >(null);
+  const [modalAction, setModalAction] = useState<'APPROVE' | 'REVISION' | 'REJECT' | 'REVOKE' | null>(null);
 
-  if (!invoice) {
+  const loadData = useCallback(async () => {
+    if (!id || !isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const [inv, hist, rec] = await Promise.all([
+        invoiceApi.getInvoice(id),
+        approvalPaymentApi.getApprovalHistory(id),
+        aiReconciliationApi.getInvoiceReconciliation(id).catch(() => null),
+      ]);
+      setInvoice(inv);
+      setHistory(hist);
+      setReconciliation(rec);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Không tải được hồ sơ phê duyệt.');
+    } finally {
+      setLoading(false);
+    }
+  }, [id, isAuthenticated]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleConfirmAction = async (reason?: string) => {
+    if (!id || !modalAction) return;
+    const action = modalAction;
+    setModalAction(null);
+    try {
+      if (action === 'APPROVE') {
+        await approvalPaymentApi.approveInvoice(id, reason);
+        showToast('Đã phê duyệt hóa đơn thành công (dữ liệu tài chính đã được khóa)', 'success');
+      } else if (action === 'REVISION') {
+        await approvalPaymentApi.requestRevision(id, reason ?? '');
+        showToast('Đã gửi yêu cầu chỉnh sửa về Kế toán', 'info');
+      } else if (action === 'REJECT') {
+        await approvalPaymentApi.rejectInvoice(id, reason ?? '');
+        showToast('Đã từ chối hóa đơn', 'warning');
+      } else if (action === 'REVOKE') {
+        await approvalPaymentApi.revokeApproval(id, reason ?? '');
+        showToast('Đã thu hồi phê duyệt hóa đơn (chuyển về REVISION_REQUESTED)', 'warning');
+      }
+      await loadData();
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Thực hiện thao tác phê duyệt thất bại', 'error');
+    }
+  };
+
+  if (!isAuthenticated) {
     return (
       <EmptyState
-        title="Không tìm thấy hóa đơn"
-        description="Hóa đơn không tồn tại trong hàng chờ phê duyệt."
-        action={<Button onClick={() => navigate('/approvals')}>Quay lại hàng chờ</Button>}
+        icon="lock"
+        title="Vui lòng đăng nhập"
+        description="Đăng nhập để xem chi tiết hồ sơ phê duyệt."
+        action={<Button onClick={() => navigate('/login')}>Đăng nhập</Button>}
       />
     );
   }
 
-  const isSelfSubmitted =
-    invoice.createdBy === currentUser.name || invoice.submittedBy === currentUser.name;
+  if (loading) return <LoadingState message="Đang tải hồ sơ phê duyệt..." />;
+  if (error || !invoice) {
+    return <ErrorState description={error || 'Không tìm thấy hóa đơn.'} onRetry={loadData} />;
+  }
 
-  const handleConfirmDecision = (reason?: string) => {
-    if (!dialogType) return;
-    const res =
-      dialogType === 'REVOKE'
-        ? revokeApproval(invoice.id, reason || '')
-        : decideApproval(
-            invoice.id,
-            dialogType === 'APPROVE' ? 'APPROVED' : dialogType,
-            reason
-          );
-    setDialogType(null);
-    if (!res.ok) {
-      showToast('Thao tác bị từ chối', 'error', res.error);
-      return;
-    }
-    const msgMap = {
-      APPROVE: 'Đã phê duyệt hóa đơn và khóa dữ liệu tài chính',
-      REVISION_REQUESTED: 'Đã gửi yêu cầu bổ sung về cho Kế toán',
-      REJECTED: 'Đã từ chối hóa đơn và ghi Nhật ký kiểm toán',
-      REVOKE: 'Đã hủy phê duyệt và mở lại hồ sơ để Kế toán chỉnh sửa',
-    };
-    showToast(msgMap[dialogType], dialogType === 'APPROVE' ? 'success' : 'warning');
-  };
+  const isSelfActor =
+    user?.id === invoice.createdBy || (history?.submittedBy != null && user?.id === history.submittedBy);
 
   return (
     <div className="flex flex-col gap-5">
       <section className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-headline text-headline-md text-on-surface tabular-nums">
-              Hóa đơn {invoice.code} · Số {invoice.invoiceNumber}
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="font-headline text-headline-md text-on-surface">
+              Hồ sơ phê duyệt — {invoice.invoiceSeries ? `${invoice.invoiceSeries} / ${invoice.invoiceNumber ?? '—'}` : `#${invoice.id.slice(0, 8)}`}
             </h2>
             <ProcessingStatusBadge status={invoice.processingStatus} />
             <ApprovalStatusBadge status={invoice.approvalStatus} />
-            <PaymentStatusBadge status={invoice.paymentStatus} isOverdue={invoice.isOverdue} />
+            <PaymentStatusBadge status={invoice.paymentStatus} />
           </div>
           <p className="font-body text-body-sm text-on-surface-muted">
-            Người tạo: <strong>{invoice.createdBy}</strong> · Người trình duyệt:{' '}
-            <strong>{invoice.submittedBy || invoice.createdBy}</strong> · Người duyệt hiện tại:{' '}
-            <strong>{currentUser.name}</strong>
+            Nhà cung cấp: <strong>{invoice.supplierName ?? invoice.sellerNameRaw ?? '—'}</strong> (MST: {invoice.sellerTaxCode ?? '—'}) •
+            Tổng tiền: <strong className="text-primary tabular-nums">{formatVnd(invoice.totalAmount)}</strong>
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            icon="splitscreen"
-            onClick={() => navigate(`/invoices/${invoice.id}`)}
-          >
-            Xem bản gốc & Rà soát
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" icon="splitscreen" onClick={() => navigate(`/invoices/${invoice.id}`)}>
+            Xem chứng từ & chi tiết
           </Button>
-          <Button variant="secondary" size="sm" icon="arrow_back" onClick={() => navigate('/approvals')}>
-            Hàng chờ duyệt
-          </Button>
+          {isManager && invoice.approvalStatus === 'PENDING_APPROVAL' && !isSelfActor && (
+            <>
+              <Button variant="secondary" onClick={() => setModalAction('REVISION')}>
+                Yêu cầu sửa
+              </Button>
+              <Button variant="danger" onClick={() => setModalAction('REJECT')}>
+                Từ chối
+              </Button>
+              <Button icon="check_circle" onClick={() => setModalAction('APPROVE')}>
+                Phê duyệt
+              </Button>
+            </>
+          )}
+          {isManager && invoice.approvalStatus === 'APPROVED' && invoice.paymentStatus === 'UNPAID' && (
+            <Button variant="danger" icon="undo" onClick={() => setModalAction('REVOKE')}>
+              Thu hồi phê duyệt
+            </Button>
+          )}
         </div>
       </section>
 
-      {isSelfSubmitted && (
-        <div className="rounded-lg bg-error-container text-on-error-container px-4 py-3 flex items-center gap-2.5 font-label text-label-md">
-          <Icon name="gpp_maybe" />
-          <span>
-            Kiểm soát SoD: Bạn là người tạo/trình duyệt hóa đơn này nên không được phép tự phê duyệt.
-          </span>
+      {isManager && invoice.approvalStatus === 'PENDING_APPROVAL' && isSelfActor && (
+        <div className="p-3.5 rounded-lg border border-error bg-error-soft/30 text-body-sm text-on-surface">
+          <strong>Kiểm soát phân tách nhiệm vụ (SoD):</strong> Bạn là người tạo hoặc người trình duyệt hóa đơn này nên không được phép tự phê duyệt.
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-8 flex flex-col gap-4">
-          {/* Summary info */}
-          <Card className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <span className="font-label text-label-md text-on-surface-muted">Nhà cung cấp</span>
-              <p className="font-title text-title-md text-on-surface mt-0.5">{invoice.supplierName}</p>
-              <p className="font-body text-body-sm text-on-surface-muted tabular-nums">
-                MST: {invoice.supplierTaxCode}
-              </p>
-            </div>
-            <div>
-              <span className="font-label text-label-md text-on-surface-muted">Giá trị hóa đơn</span>
-              <p className="font-headline text-headline-lg text-primary tabular-nums mt-0.5">
-                {formatVnd(invoice.totalAmount)}
-              </p>
-              <p className="font-body text-body-sm text-on-surface-muted tabular-nums">
-                Trước thuế: {formatVnd(invoice.subtotal)} · VAT: {formatVnd(invoice.vatAmount)}
-              </p>
-            </div>
-            <div>
-              <span className="font-label text-label-md text-on-surface-muted">Ngày lập / Hạn thanh toán</span>
-              <p className="font-body text-body-md text-on-surface tabular-nums mt-0.5">
-                {formatDate(invoice.issueDate)} → {formatDate(invoice.dueDate)}
-              </p>
-            </div>
-            <div>
-              <span className="font-label text-label-md text-on-surface-muted">Loại chi phí</span>
-              <p className="font-body text-body-md text-on-surface mt-0.5">
-                {invoice.expenseCategory}
-              </p>
-            </div>
-          </Card>
-
-          {/* Reconciliation alerts & override explanations */}
-          {invoice.alerts.length > 0 && (
-            <Card className="flex flex-col gap-3">
-              <h3 className="font-title text-title-md text-on-surface">
-                Cảnh báo đối soát & Giải trình của Kế toán
-              </h3>
-              {invoice.alerts.map((al) => (
-                <div
-                  key={al.id}
-                  className="rounded-lg border border-warning/30 bg-warning-container/40 p-3.5 flex flex-col gap-1.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <StatusBadge
-                      label={al.severity === 'CRITICAL' ? 'Nghiêm trọng' : 'Cảnh báo'}
-                      tone={al.severity === 'CRITICAL' ? 'error' : 'warning'}
-                    />
-                    <span className="font-label text-label-md text-on-surface">{al.title}</span>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Approval Steps History */}
+        <Card className="flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-title text-title-md text-on-surface">
+              Lịch sử & Cấp phê duyệt (Lượt #{history?.currentRound ?? 0})
+            </h3>
+            {history?.currentPendingStepOrder != null && (
+              <StatusBadge
+                label={`Đang chờ Cấp ${history.currentPendingStepOrder}/${history.totalStepsInCurrentRound}`}
+                tone="warning"
+              />
+            )}
+          </div>
+          {history && history.steps.length > 0 ? (
+            <div className="flex flex-col gap-2.5">
+              {history.steps.map((s) => (
+                <div key={s.id} className="p-3 rounded-md bg-surface border border-outline-subtle text-body-sm">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <StatusBadge
+                        label={`Lượt ${s.submissionRound} · Cấp ${s.stepOrder}`}
+                        tone="neutral"
+                      />
+                      <StatusBadge
+                        label={s.decision}
+                        tone={
+                          s.decision === 'APPROVED'
+                            ? 'success'
+                            : s.decision === 'PENDING'
+                              ? 'warning'
+                              : 'error'
+                        }
+                      />
+                    </div>
+                    <span className="text-xs text-on-surface-muted tabular-nums">
+                      {s.decidedAt ? formatDate(s.decidedAt) : 'Đang chờ'}
+                    </span>
                   </div>
-                  <p className="font-body text-body-sm text-on-surface-muted">{al.detail}</p>
-                  {al.overrideReason && (
-                    <p className="font-body text-body-sm text-on-surface bg-surface-card rounded-md px-3 py-2 border border-outline-subtle mt-1">
-                      <strong>Giải trình kế toán:</strong> {al.overrideReason}
+                  <div className="text-xs text-on-surface-muted mt-1">
+                    Vai trò yêu cầu: <strong>{s.requiredRole}</strong>
+                    {s.approverName ? ` • Người xử lý: ${s.approverName}` : ''}
+                  </div>
+                  {s.reason && (
+                    <div className="text-body-sm text-on-surface mt-1.5">
+                      <strong>Ghi chú / Lý do:</strong> {s.reason}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-body-sm text-on-surface-muted">Hóa đơn chưa được trình duyệt.</p>
+          )}
+        </Card>
+
+        {/* Reconciliation Alerts */}
+        <Card className="flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-title text-title-md text-on-surface">Kết quả đối soát 3 lớp</h3>
+            {reconciliation && (
+              <StatusBadge
+                label={reconciliation.canSubmitForApproval ? 'Đạt đối soát' : 'Còn cảnh báo chặn'}
+                tone={reconciliation.canSubmitForApproval ? 'success' : 'error'}
+              />
+            )}
+          </div>
+          {reconciliation && reconciliation.alerts.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              {reconciliation.alerts.map((a) => (
+                <div key={a.alertId} className="p-3 rounded-md bg-surface border border-outline-subtle text-xs">
+                  <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                    <StatusBadge
+                      label={a.severity}
+                      tone={a.severity === 'CRITICAL' ? 'error' : a.severity === 'WARNING' ? 'warning' : 'primary'}
+                    />
+                    <StatusBadge label={a.blockingPolicy} tone={a.blockingPolicy === 'HARD_BLOCK' ? 'error' : 'neutral'} />
+                    <StatusBadge label={a.status} tone={a.status === 'RESOLVED' ? 'success' : 'primary'} />
+                  </div>
+                  <p className="text-body-sm text-on-surface">{a.message}</p>
+                  {a.overrideReason && (
+                    <p className="text-on-surface-muted mt-1">
+                      <strong>Giải trình kế toán:</strong> {a.overrideReason}
                     </p>
                   )}
                 </div>
               ))}
-            </Card>
-          )}
-
-          {/* Line items */}
-          <Card className="flex flex-col gap-3">
-            <h3 className="font-title text-title-md text-on-surface">Chi tiết hàng hóa / dịch vụ</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-outline-subtle bg-surface">
-                    <th className="py-2 px-3 font-label text-label-md text-on-surface-muted">Mô tả</th>
-                    <th className="py-2 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Trước thuế
-                    </th>
-                    <th className="py-2 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      VAT
-                    </th>
-                    <th className="py-2 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Thành tiền
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-subtle">
-                  {invoice.lineItems.map((line) => (
-                    <tr key={line.id}>
-                      <td className="py-2.5 px-3 font-body text-body-sm">{line.description}</td>
-                      <td className="py-2.5 px-3 text-right font-body text-body-sm tabular-nums">
-                        {formatVnd(line.subtotal)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-body text-body-sm tabular-nums">
-                        {formatVnd(line.vatAmount)} ({line.taxRatePercent}%)
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-label text-label-md tabular-nums">
-                        {formatVnd(line.total)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
-          </Card>
-        </div>
-
-        {/* Right: Revision Timeline & Decision Box */}
-        <div className="lg:col-span-4 flex flex-col gap-4">
-          <Card className="flex flex-col gap-3">
-            <h3 className="font-title text-title-md text-on-surface">Hành động phê duyệt</h3>
-            {invoice.approvalStatus === 'PENDING_APPROVAL' ? (
-              <div className="flex flex-col gap-2.5">
-                <Button
-                  icon="check_circle"
-                  disabled={isSelfSubmitted}
-                  onClick={() => setDialogType('APPROVE')}
-                >
-                  Phê duyệt hóa đơn
-                </Button>
-                <Button
-                  variant="secondary"
-                  icon="edit_note"
-                  disabled={isSelfSubmitted}
-                  onClick={() => setDialogType('REVISION_REQUESTED')}
-                >
-                  Yêu cầu bổ sung / sửa
-                </Button>
-                <Button
-                  variant="danger-soft"
-                  icon="cancel"
-                  disabled={isSelfSubmitted}
-                  onClick={() => setDialogType('REJECTED')}
-                >
-                  Từ chối hóa đơn
-                </Button>
-              </div>
-            ) : invoice.approvalStatus === 'APPROVED' && invoice.paymentStatus === 'UNPAID' ? (
-              <div className="flex flex-col gap-2.5">
-                <p className="font-body text-body-sm text-on-surface-muted">
-                  Hóa đơn đã được phê duyệt bởi <strong>{invoice.approvedBy}</strong> và chưa phát
-                  sinh thanh toán.
-                </p>
-                <Button
-                  variant="danger-soft"
-                  icon="undo"
-                  onClick={() => setDialogType('REVOKE')}
-                >
-                  Hủy phê duyệt (Revoke)
-                </Button>
-                <Button icon="payments" onClick={() => navigate('/payments')}>
-                  Đi tới thanh toán
-                </Button>
-              </div>
-            ) : (
-              <p className="font-body text-body-sm text-on-surface-muted">
-                Hóa đơn hiện không ở trạng thái chờ phê duyệt.
-              </p>
-            )}
-          </Card>
-
-          <Card className="flex flex-col gap-3">
-            <h3 className="font-title text-title-md text-on-surface">
-              Lịch sử phiên bản ({invoice.revisions.length})
-            </h3>
-            <ol className="flex flex-col gap-3">
-              {invoice.revisions.map((rev) => (
-                <li
-                  key={rev.version}
-                  className="border-l-2 border-primary/40 pl-3 flex flex-col gap-0.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-label text-label-md text-on-surface">
-                      v{rev.version} · {rev.milestone}
-                    </span>
-                    <span className="font-body text-[11px] text-on-surface-muted tabular-nums">
-                      {rev.timestamp}
-                    </span>
-                  </div>
-                  <span className="font-body text-[12px] text-on-surface-muted">{rev.actor}</span>
-                  <p className="font-body text-body-sm text-on-surface">{rev.note}</p>
-                </li>
-              ))}
-            </ol>
-          </Card>
-        </div>
+          ) : (
+            <p className="text-body-sm text-on-surface-muted">Không có cảnh báo đối soát nào.</p>
+          )}
+        </Card>
       </div>
 
       <ConfirmDialog
-        open={dialogType !== null}
-        onClose={() => setDialogType(null)}
-        onConfirm={handleConfirmDecision}
-        title={
-          dialogType === 'APPROVE'
-            ? 'Xác nhận phê duyệt hóa đơn'
-            : dialogType === 'REVISION_REQUESTED'
-              ? 'Yêu cầu kế toán bổ sung / chỉnh sửa'
-              : dialogType === 'REJECTED'
-                ? 'Xác nhận từ chối hóa đơn'
-                : 'Xác nhận hủy phê duyệt (Revoke)'
-        }
-        description={
-          dialogType === 'APPROVE'
-            ? `Sau khi phê duyệt hóa đơn ${invoice.code} (${formatVnd(invoice.totalAmount)}), toàn bộ dữ liệu tài chính sẽ được khóa cứng và sẵn sàng thanh toán.`
-            : `Vui lòng nhập lý do cụ thể cho hóa đơn ${invoice.code}. Thao tác này sẽ được ghi nhận vào Nhật ký kiểm toán bất biến.`
-        }
-        confirmLabel={
-          dialogType === 'APPROVE'
-            ? 'Phê duyệt ngay'
-            : dialogType === 'REVISION_REQUESTED'
-              ? 'Gửi yêu cầu sửa'
-              : dialogType === 'REJECTED'
-                ? 'Xác nhận từ chối'
-                : 'Hủy phê duyệt'
-        }
-        variant={dialogType === 'APPROVE' ? 'primary' : 'danger'}
-        requireReason={dialogType !== 'APPROVE'}
+        open={modalAction === 'APPROVE'}
+        onClose={() => setModalAction(null)}
+        onConfirm={handleConfirmAction}
+        title="Xác nhận phê duyệt hóa đơn"
+        description="Sau khi phê duyệt hoàn tất, dữ liệu tài chính hóa đơn sẽ bị khóa chỉnh sửa và sẵn sàng ghi nhận thanh toán."
+        confirmLabel="Xác nhận phê duyệt"
+      />
+
+      <ConfirmDialog
+        open={modalAction === 'REVISION'}
+        onClose={() => setModalAction(null)}
+        onConfirm={handleConfirmAction}
+        title="Yêu cầu Kế toán chỉnh sửa"
+        description="Nhập lý do yêu cầu chỉnh sửa (tối thiểu 10 ký tự). Hóa đơn sẽ mở khóa về trạng thái REVISION_REQUESTED."
+        confirmLabel="Gửi yêu cầu sửa"
+        requireReason
+      />
+
+      <ConfirmDialog
+        open={modalAction === 'REJECT'}
+        onClose={() => setModalAction(null)}
+        onConfirm={handleConfirmAction}
+        title="Từ chối hóa đơn"
+        description="Nhập lý do từ chối hóa đơn (tối thiểu 10 ký tự). Thao tác sẽ được ghi vào Nhật ký kiểm toán."
+        confirmLabel="Xác nhận từ chối"
+        variant="danger"
+        requireReason
+      />
+
+      <ConfirmDialog
+        open={modalAction === 'REVOKE'}
+        onClose={() => setModalAction(null)}
+        onConfirm={handleConfirmAction}
+        title="Thu hồi phê duyệt (Revoke Approval)"
+        description="Chỉ áp dụng khi hóa đơn chưa phát sinh thanh toán (UNPAID). Nhập lý do thu hồi (tối thiểu 10 ký tự) để trả hóa đơn về REVISION_REQUESTED."
+        confirmLabel="Xác nhận thu hồi"
+        variant="danger"
+        requireReason
       />
     </div>
   );

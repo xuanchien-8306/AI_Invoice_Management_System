@@ -29,6 +29,7 @@ import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/Sta
 import { Icon } from '../../../components/ui/Icon';
 import { useToast } from '../../../components/ui/Toast';
 import { AiAndReconciliationPanel } from '../components/AiAndReconciliationPanel';
+import { approvalPaymentApi } from '../../../services/api/approvalPaymentApi';
 
 export function InvoiceReviewPage() {
   const { id } = useParams();
@@ -65,6 +66,7 @@ export function InvoiceReviewPage() {
   const [revisions, setRevisions] = useState<RevisionDto[]>([]);
   const [voidModalOpen, setVoidModalOpen] = useState(false);
   const [verifyModalOpen, setVerifyModalOpen] = useState(false);
+  const [submitModalOpen, setSubmitModalOpen] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -234,6 +236,17 @@ export function InvoiceReviewPage() {
       showToast('Đã xác nhận dữ liệu hóa đơn (VERIFIED) và lưu phiên bản', 'success');
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Không thể xác nhận hóa đơn', 'error');
+    }
+  };
+
+  const handleConfirmSubmit = async () => {
+    setSubmitModalOpen(false);
+    try {
+      const submitted = await approvalPaymentApi.submitForApproval(invoice.id);
+      hydrateForm(submitted);
+      showToast('Đã trình duyệt hóa đơn lên Quản lý (PENDING_APPROVAL)', 'success');
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Không thể trình duyệt hóa đơn', 'error');
     }
   };
 
@@ -650,6 +663,13 @@ export function InvoiceReviewPage() {
                   Xác nhận dữ liệu (VERIFIED)
                 </Button>
               )}
+              {invoice.processingStatus === 'VERIFIED' &&
+                (invoice.approvalStatus === 'NOT_SUBMITTED' ||
+                  invoice.approvalStatus === 'REVISION_REQUESTED') && (
+                  <Button icon="send" onClick={() => setSubmitModalOpen(true)}>
+                    Trình duyệt hóa đơn
+                  </Button>
+                )}
             </div>
           )}
 
@@ -700,6 +720,15 @@ export function InvoiceReviewPage() {
         title="Xác nhận dữ liệu hóa đơn (VERIFIED)"
         description="Hệ thống sẽ kiểm tra đủ trường bắt buộc, chụp ảnh phiên bản vào lịch sử và chuyển trạng thái xử lý sang VERIFIED (không tự phê duyệt)."
         confirmLabel="Xác nhận dữ liệu"
+      />
+
+      <ConfirmDialog
+        open={submitModalOpen}
+        onClose={() => setSubmitModalOpen(false)}
+        onConfirm={handleConfirmSubmit}
+        title="Trình duyệt hóa đơn lên Quản lý"
+        description="Hệ thống sẽ kiểm tra lại đối soát 3 lớp (không còn HARD_BLOCK và SOFT_OVERRIDE chưa giải trình) trước khi chuyển trạng thái sang PENDING_APPROVAL."
+        confirmLabel="Xác nhận trình duyệt"
       />
 
       <ConfirmDialog
