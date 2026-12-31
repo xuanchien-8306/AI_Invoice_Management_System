@@ -63,6 +63,7 @@ class AuthAndRbacIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        jdbcTemplate.execute("DELETE FROM notifications");
         jdbcTemplate.execute("DELETE FROM payments");
         jdbcTemplate.execute("DELETE FROM approval_steps");
         jdbcTemplate.execute("DELETE FROM reconciliation_alerts");

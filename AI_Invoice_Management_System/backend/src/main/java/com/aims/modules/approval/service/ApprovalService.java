@@ -22,7 +22,9 @@ import com.aims.modules.invoice.reconciliation.service.ReconciliationService;
 import com.aims.modules.invoice.repository.InvoiceRepository;
 import com.aims.modules.invoice.repository.InvoiceRevisionRepository;
 import com.aims.modules.invoice.service.InvoiceService;
+import com.aims.modules.notification.service.NotificationService;
 import com.aims.modules.user.entity.User;
+import com.aims.modules.user.entity.UserRole;
 import com.aims.modules.user.repository.UserRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,6 +56,7 @@ public class ApprovalService {
     private final InvoiceService invoiceService;
     private final ReconciliationService reconciliationService;
     private final AuditService auditService;
+    private final NotificationService notificationService;
     private final ObjectMapper objectMapper;
 
     public ApprovalService(
@@ -65,6 +68,7 @@ public class ApprovalService {
             InvoiceService invoiceService,
             ReconciliationService reconciliationService,
             AuditService auditService,
+            NotificationService notificationService,
             ObjectMapper objectMapper
     ) {
         this.ruleRepository = ruleRepository;
@@ -75,6 +79,7 @@ public class ApprovalService {
         this.invoiceService = invoiceService;
         this.reconciliationService = reconciliationService;
         this.auditService = auditService;
+        this.notificationService = notificationService;
         this.objectMapper = objectMapper;
     }
 
@@ -154,6 +159,16 @@ public class ApprovalService {
                 ApprovalStatus.PENDING_APPROVAL.name(),
                 "Trình duyệt lượt #" + nextRound + " (" + matchedRules.size() + " cấp duyệt)"
         );
+        String invLabel = invoiceLabel(invoice);
+        notificationService.notifyRole(
+                UserRole.MANAGER,
+                actorId,
+                "INVOICE_SUBMITTED",
+                "Hóa đơn mới chờ phê duyệt: " + invLabel,
+                "Kế toán vừa trình duyệt hóa đơn " + invLabel + " (Lượt #" + nextRound + "). Vui lòng xem xét và phê duyệt.",
+                "INVOICE",
+                invoiceId
+        );
         return invoiceService.getInvoiceDetail(invoiceId);
     }
 
@@ -203,6 +218,17 @@ public class ApprovalService {
             InvoiceDetailResponse snapshot = invoiceService.getInvoiceDetail(invoiceId);
             saveRevision(invoiceId, "APPROVED", snapshot,
                     currentStep.getReason() != null ? currentStep.getReason() : "Quản lý phê duyệt hoàn tất", actorId);
+
+            String invLabel = invoiceLabel(invoice);
+            UUID recipient = invoice.getSubmittedBy() != null ? invoice.getSubmittedBy() : invoice.getCreatedBy();
+            notificationService.notifyUser(
+                    recipient,
+                    "INVOICE_APPROVED",
+                    "Hóa đơn đã được phê duyệt: " + invLabel,
+                    "Quản lý đã phê duyệt hóa đơn " + invLabel + ". Hóa đơn sẵn sàng ghi nhận thanh toán.",
+                    "INVOICE",
+                    invoiceId
+            );
         }
 
         auditService.record(
@@ -249,6 +275,15 @@ public class ApprovalService {
                 ApprovalStatus.REVISION_REQUESTED.name(),
                 reason
         );
+        UUID revRecipient = invoice.getSubmittedBy() != null ? invoice.getSubmittedBy() : invoice.getCreatedBy();
+        notificationService.notifyUser(
+                revRecipient,
+                "INVOICE_REVISION_REQUESTED",
+                "Yêu cầu chỉnh sửa hóa đơn: " + invoiceLabel(invoice),
+                "Quản lý yêu cầu chỉnh sửa hóa đơn " + invoiceLabel(invoice) + ". Lý do: " + reason,
+                "INVOICE",
+                invoiceId
+        );
         return invoiceService.getInvoiceDetail(invoiceId);
     }
 
@@ -279,6 +314,15 @@ public class ApprovalService {
                 ApprovalStatus.PENDING_APPROVAL.name(),
                 ApprovalStatus.REJECTED.name(),
                 reason
+        );
+        UUID rejRecipient = invoice.getSubmittedBy() != null ? invoice.getSubmittedBy() : invoice.getCreatedBy();
+        notificationService.notifyUser(
+                rejRecipient,
+                "INVOICE_REJECTED",
+                "Hóa đơn bị từ chối: " + invoiceLabel(invoice),
+                "Quản lý đã từ chối hóa đơn " + invoiceLabel(invoice) + ". Lý do: " + reason,
+                "INVOICE",
+                invoiceId
         );
         return invoiceService.getInvoiceDetail(invoiceId);
     }
@@ -333,6 +377,15 @@ public class ApprovalService {
                 ApprovalStatus.APPROVED.name(),
                 ApprovalStatus.REVISION_REQUESTED.name(),
                 reason
+        );
+        UUID revokeRecipient = invoice.getSubmittedBy() != null ? invoice.getSubmittedBy() : invoice.getCreatedBy();
+        notificationService.notifyUser(
+                revokeRecipient,
+                "APPROVAL_REVOKED",
+                "Phê duyệt hóa đơn đã bị thu hồi: " + invoiceLabel(invoice),
+                "Quản lý đã thu hồi phê duyệt hóa đơn " + invoiceLabel(invoice) + ". Lý do: " + reason,
+                "INVOICE",
+                invoiceId
         );
         return invoiceService.getInvoiceDetail(invoiceId);
     }
@@ -468,6 +521,13 @@ public class ApprovalService {
     private Invoice findInvoiceOrThrow(UUID id) {
         return invoiceRepository.findById(id)
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "INVOICE_NOT_FOUND", "Không tìm thấy hóa đơn"));
+    }
+
+    private String invoiceLabel(Invoice inv) {
+        if (inv.getInvoiceSeries() != null && inv.getInvoiceNumber() != null) {
+            return inv.getInvoiceSeries() + "/" + inv.getInvoiceNumber();
+        }
+        return "#" + inv.getId().toString().substring(0, 8);
     }
 
     private String toJson(Object obj) {

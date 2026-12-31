@@ -4,6 +4,8 @@ import com.aims.common.exception.BusinessException;
 import com.aims.config.settings.entity.SystemConfiguration;
 import com.aims.config.settings.repository.SystemConfigurationRepository;
 import com.aims.modules.audit.service.AuditService;
+import com.aims.modules.notification.service.NotificationService;
+import com.aims.modules.user.entity.UserRole;
 import com.aims.modules.invoice.dto.InvoiceDtos;
 import com.aims.modules.invoice.entity.ApprovalStatus;
 import com.aims.modules.invoice.entity.Invoice;
@@ -57,6 +59,7 @@ public class PaymentService {
     private final SystemConfigurationRepository configRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final NotificationService notificationService;
 
     public PaymentService(
             PaymentRepository paymentRepository,
@@ -64,7 +67,8 @@ public class PaymentService {
             SupplierBankAccountRepository bankAccountRepository,
             SystemConfigurationRepository configRepository,
             UserRepository userRepository,
-            AuditService auditService
+            AuditService auditService,
+            NotificationService notificationService
     ) {
         this.paymentRepository = paymentRepository;
         this.invoiceRepository = invoiceRepository;
@@ -72,6 +76,7 @@ public class PaymentService {
         this.configRepository = configRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -201,6 +206,16 @@ public class PaymentService {
                 payment.getReferenceNo()
         );
 
+        notificationService.notifyRole(
+                UserRole.MANAGER,
+                actorId,
+                "PAYMENT_RECORDED",
+                "Đã ghi nhận thanh toán hóa đơn",
+                "Kế toán vừa ghi nhận đợt thanh toán " + payAmount.toPlainString() + " VND (" + invoice.getPaymentStatus() + ").",
+                "INVOICE",
+                invoiceId
+        );
+
         return toResponse(payment, invoice, false);
     }
 
@@ -236,6 +251,16 @@ public class PaymentService {
                 PaymentRecordStatus.CONFIRMED.name(),
                 PaymentRecordStatus.VOIDED.name(),
                 payment.getVoidReason()
+        );
+
+        notificationService.notifyRole(
+                UserRole.MANAGER,
+                actorId,
+                "PAYMENT_VOIDED",
+                "Bút toán thanh toán đã bị hủy (VOID)",
+                "Kế toán đã hủy bút toán thanh toán " + payment.getAmount().toPlainString() + " VND. Lý do: " + payment.getVoidReason(),
+                "INVOICE",
+                payment.getInvoiceId()
         );
 
         return toResponse(payment, invoice, false);

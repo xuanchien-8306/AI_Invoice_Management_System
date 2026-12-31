@@ -75,6 +75,7 @@ class SettingsAndSupplierIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbcTemplate.execute("DELETE FROM notifications");
         jdbcTemplate.execute("DELETE FROM payments");
         jdbcTemplate.execute("DELETE FROM approval_steps");
         jdbcTemplate.execute("DELETE FROM reconciliation_alerts");
