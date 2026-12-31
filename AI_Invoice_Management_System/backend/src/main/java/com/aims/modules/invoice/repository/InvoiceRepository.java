@@ -2,14 +2,17 @@ package com.aims.modules.invoice.repository;
 
 import com.aims.modules.invoice.entity.Invoice;
 import com.aims.modules.invoice.entity.ProcessingStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpecificationExecutor<Invoice> {
@@ -63,4 +66,8 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
             ProcessingStatus excludedStatus,
             BigDecimal minAmount
     );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Invoice i WHERE i.id = :id")
+    Optional<Invoice> findByIdForUpdate(@Param("id") UUID id);
 }
