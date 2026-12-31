@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAppStore } from '../../../services/mock/mockStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../services/api/apiClient';
+import { invoiceApi, type InvoiceSummaryDto } from '../../../services/api/invoiceApi';
 import { formatDate, formatVnd } from '../../../utils/format';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
@@ -10,57 +12,107 @@ import {
   ProcessingStatusBadge,
   StatusBadge,
 } from '../../../components/ui/Badge';
-import { EmptyState } from '../../../components/ui/States';
+import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/States';
 import { Pagination } from '../../../components/ui/Pagination';
 import { Icon } from '../../../components/ui/Icon';
 import { useToast } from '../../../components/ui/Toast';
 
-const PAGE_SIZE = 6;
+const PAGE_SIZE = 10;
 
 export function InvoicesListPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { invoices } = useAppStore();
+  const { user, isAuthenticated } = useAuth();
   const { showToast } = useToast();
+
+  const isAccountant = user?.role === 'ACCOUNTANT';
+  const canView = user?.role === 'ACCOUNTANT' || user?.role === 'MANAGER';
+
+  const [items, setItems] = useState<InvoiceSummaryDto[]>([]);
+  const [totalElements, setTotalElements] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
 
   const [query, setQuery] = useState(searchParams.get('q') ?? '');
   const [processingFilter, setProcessingFilter] = useState(searchParams.get('processing') ?? 'ALL');
   const [approvalFilter, setApprovalFilter] = useState('ALL');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
   const [onlyOverdue, setOnlyOverdue] = useState(searchParams.get('overdue') === 'true');
-  const [sortField, setSortField] = useState<'issueDate' | 'totalAmount'>('issueDate');
+  const [sortBy, setSortBy] = useState('createdAt');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
-  const [page, setPage] = useState(1);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return invoices
-      .filter((inv) => {
-        if (q) {
-          const hit =
-            inv.code.toLowerCase().includes(q) ||
-            inv.invoiceNumber.toLowerCase().includes(q) ||
-            inv.supplierName.toLowerCase().includes(q) ||
-            inv.supplierTaxCode.toLowerCase().includes(q);
-          if (!hit) return false;
-        }
-        if (processingFilter !== 'ALL' && inv.processingStatus !== processingFilter) return false;
-        if (approvalFilter !== 'ALL' && inv.approvalStatus !== approvalFilter) return false;
-        if (paymentFilter !== 'ALL' && inv.paymentStatus !== paymentFilter) return false;
-        if (onlyOverdue && !inv.isOverdue) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const cmp =
-          sortField === 'totalAmount'
-            ? a.totalAmount - b.totalAmount
-            : a.issueDate.localeCompare(b.issueDate);
-        return sortDir === 'asc' ? cmp : -cmp;
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const fetchInvoices = useCallback(async () => {
+    if (!isAuthenticated || !canView) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const res = await invoiceApi.listInvoices({
+        q: query.trim() || undefined,
+        processingStatus: processingFilter,
+        approvalStatus: approvalFilter,
+        paymentStatus: paymentFilter,
+        onlyOverdue,
+        page: page - 1,
+        size: PAGE_SIZE,
+        sortBy,
+        sortDir,
       });
-  }, [invoices, query, processingFilter, approvalFilter, paymentFilter, onlyOverdue, sortField, sortDir]);
+      setItems(res.items);
+      setTotalElements(res.totalElements);
+      setTotalPages(Math.max(1, res.totalPages));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Không thể tải danh sách hóa đơn.');
+    } finally {
+      setLoading(false);
+    }
+  }, [
+    isAuthenticated,
+    canView,
+    query,
+    processingFilter,
+    approvalFilter,
+    paymentFilter,
+    onlyOverdue,
+    page,
+    sortBy,
+    sortDir,
+  ]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const paged = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  useEffect(() => {
+    const timer = window.setTimeout(fetchInvoices, 200);
+    return () => window.clearTimeout(timer);
+  }, [fetchInvoices]);
+
+  if (!isAuthenticated) {
+    return (
+      <EmptyState
+        icon="lock"
+        title="Vui lòng đăng nhập để quản lý Hóa đơn"
+        description="Module Quản lý hóa đơn kết nối trực tiếp Backend PostgreSQL + MinIO."
+        action={
+          <Button icon="login" onClick={() => navigate('/login', { state: { from: '/invoices' } })}>
+            Đăng nhập ngay
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!canView) {
+    return (
+      <EmptyState
+        icon="gpp_maybe"
+        title="Không có quyền truy cập chứng từ hóa đơn"
+        description="Theo ma trận RBAC trong SRS, chỉ vai trò Kế toán viên (ACCOUNTANT) và Quản lý (MANAGER) được xem và xử lý hóa đơn."
+      />
+    );
+  }
 
   const hasActiveFilters =
     query !== '' ||
@@ -80,11 +132,12 @@ export function InvoicesListPage() {
   };
 
   const handleExportCsv = () => {
-    const header = 'Mã HĐ,Số HĐ,Nhà cung cấp,MST,Ngày lập,Hạn TT,Tổng tiền,Xử lý,Phê duyệt,Thanh toán\n';
-    const rows = filtered
+    const header =
+      'Ký hiệu,Số HĐ,Nhà cung cấp,MST,Ngày lập,Hạn TT,Tổng tiền,Xử lý,Phê duyệt,Thanh toán\n';
+    const rows = items
       .map(
         (i) =>
-          `${i.code},${i.invoiceNumber},"${i.supplierName}",${i.supplierTaxCode},${i.issueDate},${i.dueDate},${i.totalAmount},${i.processingStatus},${i.approvalStatus},${i.paymentStatus}`
+          `${i.invoiceSeries ?? ''},${i.invoiceNumber ?? ''},"${i.supplierName ?? ''}",${i.sellerTaxCode ?? ''},${i.issueDate ?? ''},${i.dueDate ?? ''},${i.totalAmount},${i.processingStatus},${i.approvalStatus},${i.paymentStatus}`
       )
       .join('\n');
     const blob = new Blob(['\uFEFF' + header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -94,28 +147,30 @@ export function InvoicesListPage() {
     a.download = 'danh_sach_hoa_don_dau_vao.csv';
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Đã xuất danh sách hóa đơn ra file CSV', 'success');
+    showToast('Đã xuất danh sách hóa đơn trang hiện tại ra file CSV', 'success');
   };
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header Row */}
       <section className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-0.5">
           <h2 className="font-headline text-headline-md text-on-surface">
             Quản lý hóa đơn đầu vào
           </h2>
           <p className="font-body text-body-sm text-on-surface-muted">
-            Theo dõi độc lập 3 trục trạng thái: Xử lý AI, Phê duyệt và Thanh toán.
+            Dữ liệu trực tiếp từ PostgreSQL — theo dõi độc lập 3 trục trạng thái: Xử lý, Phê duyệt
+            và Thanh toán.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="secondary" icon="download" onClick={handleExportCsv}>
             Xuất CSV
           </Button>
-          <Button icon="upload_file" onClick={() => navigate('/invoices/upload')}>
-            Tải hóa đơn lên
-          </Button>
+          {isAccountant && (
+            <Button icon="upload_file" onClick={() => navigate('/invoices/upload')}>
+              Tải hóa đơn lên
+            </Button>
+          )}
         </div>
       </section>
 
@@ -131,7 +186,7 @@ export function InvoicesListPage() {
                 setQuery(e.target.value);
                 setPage(1);
               }}
-              placeholder="Tìm mã HĐ, số HĐ, tên NCC hoặc MST..."
+              placeholder="Tìm ký hiệu, số HĐ, tên NCC hoặc MST..."
               className="w-full bg-transparent border-0 p-0 font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:ring-0"
             />
           </div>
@@ -143,9 +198,10 @@ export function InvoicesListPage() {
               setProcessingFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary"
+            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-body text-body-sm"
           >
             <option value="ALL">Xử lý: Tất cả</option>
+            <option value="UPLOADED">Mới tải lên</option>
             <option value="NEEDS_REVIEW">Cần rà soát</option>
             <option value="AI_FAILED">Lỗi đọc AI</option>
             <option value="VERIFIED">Đã xác nhận</option>
@@ -159,7 +215,7 @@ export function InvoicesListPage() {
               setApprovalFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary"
+            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-body text-body-sm"
           >
             <option value="ALL">Phê duyệt: Tất cả</option>
             <option value="NOT_SUBMITTED">Chưa trình duyệt</option>
@@ -176,7 +232,7 @@ export function InvoicesListPage() {
               setPaymentFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary"
+            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-body text-body-sm"
           >
             <option value="ALL">Thanh toán: Tất cả</option>
             <option value="UNPAID">Chưa thanh toán</option>
@@ -204,18 +260,19 @@ export function InvoicesListPage() {
               <span className="font-label text-label-md text-on-surface-muted">Sắp xếp:</span>
               <select
                 aria-label="Sắp xếp hóa đơn"
-                value={`${sortField}-${sortDir}`}
+                value={`${sortBy}:${sortDir}`}
                 onChange={(e) => {
-                  const [f, d] = e.target.value.split('-') as ['issueDate' | 'totalAmount', 'asc' | 'desc'];
-                  setSortField(f);
+                  const [f, d] = e.target.value.split(':') as [string, 'asc' | 'desc'];
+                  setSortBy(f);
                   setSortDir(d);
+                  setPage(1);
                 }}
-                className="rounded-md border border-outline-subtle bg-surface-card px-2.5 py-1 font-body text-body-sm text-on-surface"
+                className="rounded-md border border-outline-subtle bg-surface-card px-2.5 py-1 font-body text-body-sm"
               >
-                <option value="issueDate-desc">Ngày lập mới nhất</option>
-                <option value="issueDate-asc">Ngày lập cũ nhất</option>
-                <option value="totalAmount-desc">Giá trị cao nhất</option>
-                <option value="totalAmount-asc">Giá trị thấp nhất</option>
+                <option value="createdAt:desc">Mới tạo nhất</option>
+                <option value="issueDate:desc">Ngày lập mới nhất</option>
+                <option value="totalAmount:desc">Giá trị cao nhất</option>
+                <option value="dueDate:asc">Hạn thanh toán sớm nhất</option>
               </select>
             </div>
           </div>
@@ -228,23 +285,21 @@ export function InvoicesListPage() {
         </div>
       </Card>
 
-      {/* Table or Empty State */}
-      {paged.length === 0 ? (
+      {loading ? (
+        <LoadingState message="Đang tải danh sách hóa đơn từ máy chủ..." />
+      ) : error ? (
+        <ErrorState description={error} onRetry={fetchInvoices} />
+      ) : items.length === 0 ? (
         <EmptyState
           icon="receipt_long"
-          title="Không tìm thấy hóa đơn phù hợp"
-          description="Thử xóa bớt điều kiện lọc hoặc tải lên hóa đơn đầu vào mới để AI trích xuất tự động."
+          title="Chưa có hóa đơn phù hợp"
+          description="Tải lên hóa đơn đầu vào mới (PDF, JPG, PNG) để lưu vào MinIO Private Bucket và quản lý tập trung."
           action={
-            <div className="flex items-center gap-3">
-              {hasActiveFilters && (
-                <Button variant="secondary" onClick={clearFilters}>
-                  Xóa bộ lọc
-                </Button>
-              )}
+            isAccountant ? (
               <Button icon="upload_file" onClick={() => navigate('/invoices/upload')}>
                 Tải hóa đơn lên
               </Button>
-            </div>
+            ) : undefined
           }
         />
       ) : (
@@ -254,7 +309,7 @@ export function InvoicesListPage() {
               <thead>
                 <tr className="border-b border-outline-subtle bg-surface">
                   <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Mã / Số HĐ
+                    Ký hiệu / Số HĐ
                   </th>
                   <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
                     Nhà cung cấp
@@ -266,7 +321,7 @@ export function InvoicesListPage() {
                     Tổng thanh toán
                   </th>
                   <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Xử lý AI
+                    Xử lý
                   </th>
                   <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
                     Phê duyệt
@@ -280,47 +335,42 @@ export function InvoicesListPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-subtle">
-                {paged.map((inv) => (
+                {items.map((inv) => (
                   <tr key={inv.id} className="hover:bg-surface transition-colors">
                     <td className="py-3 px-3 whitespace-nowrap">
                       <Link
                         to={`/invoices/${inv.id}`}
                         className="font-label text-label-lg text-primary hover:underline tabular-nums block"
                       >
-                        {inv.code}
+                        {inv.invoiceNumber ? `${inv.invoiceSeries ?? ''} · ${inv.invoiceNumber}` : 'Bản nháp mới'}
                       </Link>
-                      <span className="font-body text-[12px] text-on-surface-muted tabular-nums">
-                        {inv.invoiceSeries} · {inv.invoiceNumber}
-                      </span>
+                      {inv.fileCount > 0 && (
+                        <StatusBadge
+                          label={`${inv.fileCount} tệp`}
+                          tone="neutral"
+                          icon="attach_file"
+                          className="mt-1"
+                        />
+                      )}
                     </td>
                     <td className="py-3 px-3 min-w-[200px]">
-                      <p className="font-label text-label-md text-on-surface">{inv.supplierName}</p>
+                      <p className="font-label text-label-md text-on-surface">
+                        {inv.supplierName || 'Chưa gắn nhà cung cấp'}
+                      </p>
                       <p className="font-body text-[12px] text-on-surface-muted tabular-nums">
-                        MST: {inv.supplierTaxCode}
+                        {inv.sellerTaxCode ? `MST: ${inv.sellerTaxCode}` : '—'}
                       </p>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap tabular-nums">
                       <p className="font-body text-body-sm text-on-surface">
-                        {formatDate(inv.issueDate)}
+                        {inv.issueDate ? formatDate(inv.issueDate) : '—'}
                       </p>
                       <p className="font-body text-[12px] text-on-surface-muted">
-                        Hạn: {formatDate(inv.dueDate)}
+                        Hạn: {inv.dueDate ? formatDate(inv.dueDate) : '—'}
                       </p>
                     </td>
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
-                      <p className="font-label text-label-lg text-on-surface tabular-nums">
-                        {formatVnd(inv.totalAmount)}
-                      </p>
-                      {inv.alerts.length > 0 && (
-                        <StatusBadge
-                          label={`${inv.alerts.length} cảnh báo`}
-                          tone={
-                            inv.alerts.some((a) => a.severity === 'CRITICAL') ? 'error' : 'warning'
-                          }
-                          icon="warning"
-                          className="mt-1"
-                        />
-                      )}
+                    <td className="py-3 px-3 text-right font-label text-label-lg tabular-nums whitespace-nowrap">
+                      {formatVnd(inv.totalAmount)}
                     </td>
                     <td className="py-3 px-3">
                       <ProcessingStatusBadge status={inv.processingStatus} />
@@ -331,27 +381,18 @@ export function InvoicesListPage() {
                     <td className="py-3 px-3">
                       <PaymentStatusBadge
                         status={inv.paymentStatus}
-                        isOverdue={inv.isOverdue}
+                        isOverdue={inv.overdue}
                         overdueDays={inv.overdueDays}
                       />
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => navigate(`/invoices/${inv.id}`)}
-                        >
-                          Rà soát
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          icon="auto_awesome"
-                          title="Xem kết quả AI"
-                          onClick={() => navigate(`/invoices/${inv.id}/ai-result`)}
-                        />
-                      </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => navigate(`/invoices/${inv.id}`)}
+                      >
+                        Chi tiết
+                      </Button>
                     </td>
                   </tr>
                 ))}
@@ -362,7 +403,7 @@ export function InvoicesListPage() {
           <Pagination
             currentPage={page}
             totalPages={totalPages}
-            totalItems={filtered.length}
+            totalItems={totalElements}
             pageSize={PAGE_SIZE}
             onPageChange={setPage}
             itemLabel="hóa đơn"

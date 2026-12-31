@@ -84,8 +84,9 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const { skipAuth = false, headers: customHeaders, ...rest } = options;
 
+  const isFormData = rest.body instanceof FormData;
   const buildHeaders = (token: string | null): HeadersInit => ({
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(token && !skipAuth ? { Authorization: `Bearer ${token}` } : {}),
     ...(customHeaders as Record<string, string> | undefined),
   });

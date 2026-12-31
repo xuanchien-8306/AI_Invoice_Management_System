@@ -51,3 +51,38 @@ Tài liệu này theo dõi tiến độ triển khai thực tế của dự án 
 - **Backend Unit + Integration Tests (PostgreSQL 16 `aims_test` + Flyway `V1–V7` + `ddl-auto=validate`):** **15/15 PASSED** (`SettingsServiceUnitTest` 4/4, `SupplierServiceUnitTest` 4/4, `AuthAndRbacIntegrationTest` 5/5, `SettingsAndSupplierIntegrationTest` 2/2).
 - **Live PostgreSQL (`aims_db`) & API:** Flyway `V1–V7` 7/7 `success = t`, toàn bộ API Settings & Supplier phản hồi đúng dữ liệu từ DB.
 - **Frontend Production Build:** `tsc -b && vite build` đạt (0 lỗi TypeScript).
+
+---
+
+## Giai đoạn 3: File Management (MinIO) + Invoice Management (Hoàn thành — 31/12/2026)
+
+### 1. Chức năng đã triển khai
+- **Backend File Management (`com.aims.modules.file`):**
+  - Tích hợp MinIO Java SDK (`io.minio:minio:8.5.17`) với private bucket mặc định (`aims-invoices-private`), không public bucket/object.
+  - `FileValidationUtil`: kiểm tra phần mở rộng (`pdf`, `jpg`, `jpeg`, `png`), dung lượng tối đa `20MB` (SRS `FR-INV-01`), **Magic Bytes** chống giả mạo định dạng, chống path traversal tên tệp và tính mã băm **SHA-256** phát hiện trùng tệp.
+  - `MinioObjectStorageService` + `FileService`: upload tệp, compensating delete (`deleteObjectQuietly`) khi lưu metadata PostgreSQL thất bại, cấp **Presigned URL 5 phút** (`300s`), kiểm tra `statObject` trước khi ký URL, xử lý lỗi MinIO mất kết nối (`503 STORAGE_UNAVAILABLE`), không lộ credentials/URL nội bộ.
+  - RBAC: chỉ `ACCOUNTANT` upload; `ACCOUNTANT`/`MANAGER` xem danh sách & lấy Presigned URL (`ADMIN` bị chặn `403`).
+- **Backend Invoice Management (`com.aims.modules.invoice`):**
+  - Tái sử dụng đầy đủ bảng `V3` (`invoices`, `invoice_items`, `invoice_tax_summaries`, `invoice_revisions`) — không tạo migration phá vỡ.
+  - Tách biệt 3 trục trạng thái độc lập (`ProcessingStatus`, `ApprovalStatus`, `PaymentStatus`) + tính cờ dẫn xuất `overdue`/`overdueDays`.
+  - Tính toán tự động tiền trước thuế, VAT theo mức thuế động từ `tax_rates`, tổng hợp `invoice_tax_summaries` theo từng mức thuế, tổng cộng hóa đơn.
+  - Khóa lạc quan `@Version` (`409 CONCURRENT_MODIFICATION`), chống trùng số hóa đơn đang hoạt động (`409 DUPLICATE_INVOICE`), chặn chỉnh sửa khi hóa đơn đã `VOIDED`/`PENDING_APPROVAL`/`APPROVED`, xác nhận `VERIFIED` không tự phê duyệt + lưu ảnh chụp `invoice_revisions` + `AuditLog`, hủy `VOIDED` kèm lý do ≥ 10 ký tự (không xóa cứng).
+- **Frontend kết nối Backend API:**
+  - Cập nhật `apiClient.ts` hỗ trợ `FormData` multipart và tạo `invoiceApi.ts`.
+  - Kết nối trực tiếp `InvoicesListPage`, `InvoiceUploadPage`, `InvoiceReviewPage` (xem trước PDF/ảnh qua MinIO Presigned URL 5 phút, đính kèm thêm tệp, thêm/sửa/xóa dòng hàng đa mức VAT, xác nhận `VERIFIED`, hủy `VOIDED` và xem lịch sử phiên bản).
+
+### 2. Backend API đã tạo
+- `POST /api/v1/invoices/upload`, `POST /api/v1/invoices/{id}/files`, `GET /api/v1/invoices/{id}/files`, `GET /api/v1/files/{fileId}/presigned-url`
+- `POST /api/v1/invoices`, `GET /api/v1/invoices`, `GET /api/v1/invoices/{id}`, `PUT /api/v1/invoices/{id}`, `POST /api/v1/invoices/{id}/verify`, `POST /api/v1/invoices/{id}/void`, `GET /api/v1/invoices/{id}/revisions`
+
+### 3. Kết quả kiểm thử thực tế
+- **Backend Unit + Integration Tests trên PostgreSQL 16 (`aims_test`) + Flyway `V1–V7` (`ddl-auto=validate`):** **22/22 PASSED** (`FileValidationAndServiceUnitTest` 6/6, `FileAndInvoiceIntegrationTest` 1/1, `SettingsServiceUnitTest` 4/4, `SupplierServiceUnitTest` 4/4, `AuthAndRbacIntegrationTest` 5/5, `SettingsAndSupplierIntegrationTest` 2/2).
+- **MinIO Private Bucket thật (`http://localhost:9000`):**
+  - Upload PDF thật: `201 Created`, tự tạo private bucket `aims-invoices-private`.
+  - Giả mạo PDF (Magic Bytes sai): `400 Bad Request`.
+  - Truy cập URL trần (không chữ ký): `403 Forbidden` (xác nhận không public).
+  - Presigned URL `5 phút (300s)`: `ADMIN` bị chặn `403`, file không tồn tại `404`, `MANAGER`/`ACCOUNTANT` nhận `200` và tải về đúng nội dung `%PDF-1.4`.
+- **Frontend Build:** `tsc -b && vite build` **ĐẠT** (0 lỗi, 77 modules).
+
+### 4. Lỗi đã phát hiện và xử lý trong quá trình làm
+- `InvoiceService.verifyInvoice()` và `voidInvoice()` ban đầu trả về `InvoiceDetailResponse` chụp trước khi lưu `InvoiceRevision` khiến `revisionCount` bị chậm 1 đơn vị → đã sửa gọi lại `getInvoiceDetail(id)` sau `saveRevision()`.

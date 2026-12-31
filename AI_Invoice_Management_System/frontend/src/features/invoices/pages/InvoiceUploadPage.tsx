@@ -1,12 +1,16 @@
-import { useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAppStore } from '../../../services/mock/mockStore';
+import { useAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../services/api/apiClient';
+import { invoiceApi } from '../../../services/api/invoiceApi';
+import { supplierApi, type SupplierSummaryDto } from '../../../services/api/supplierApi';
 import type { InvoiceType } from '../../../types/common';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { FormSelect } from '../../../components/ui/FormFields';
 import { Icon } from '../../../components/ui/Icon';
 import { StatusBadge } from '../../../components/ui/Badge';
+import { EmptyState } from '../../../components/ui/States';
 import { useToast } from '../../../components/ui/Toast';
 
 const ALLOWED_EXT = ['.pdf', '.jpg', '.jpeg', '.png'];
@@ -15,16 +19,56 @@ const MAX_SIZE_BYTES = 20 * 1024 * 1024;
 export function InvoiceUploadPage() {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { suppliers, uploadMockInvoice } = useAppStore();
+  const { user, isAuthenticated } = useAuth();
   const { showToast } = useToast();
 
+  const isAccountant = user?.role === 'ACCOUNTANT';
+
+  const [suppliers, setSuppliers] = useState<SupplierSummaryDto[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [invoiceType, setInvoiceType] = useState<InvoiceType>('STANDARD');
   const [supplierId, setSupplierId] = useState('');
   const [error, setError] = useState('');
   const [isDragging, setIsDragging] = useState(false);
-  const [stage, setStage] = useState<'IDLE' | 'UPLOADING' | 'EXTRACTING' | 'DONE'>('IDLE');
-  const [createdInvoiceId, setCreatedInvoiceId] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    supplierApi
+      .listSuppliers({ status: 'ACTIVE', page: 0, size: 100, sortBy: 'name', sortDir: 'asc' })
+      .then((res) => setSuppliers(res.items))
+      .catch(() => {});
+  }, [isAuthenticated]);
+
+  if (!isAuthenticated) {
+    return (
+      <EmptyState
+        icon="lock"
+        title="Vui lòng đăng nhập"
+        description="Cần đăng nhập với vai trò Kế toán viên (ACCOUNTANT) để tải hóa đơn lên hệ thống."
+        action={
+          <Button onClick={() => navigate('/login', { state: { from: '/invoices/upload' } })}>
+            Đăng nhập
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!isAccountant) {
+    return (
+      <EmptyState
+        icon="gpp_maybe"
+        title="Không có quyền tải hóa đơn lên"
+        description="Theo ma trận phân quyền SRS, chỉ vai trò Kế toán viên (ACCOUNTANT) mới được tải tệp hóa đơn đầu vào."
+        action={
+          <Button variant="secondary" onClick={() => navigate('/invoices')}>
+            Quay lại danh sách
+          </Button>
+        }
+      />
+    );
+  }
 
   const validateAndSetFile = (file: File | undefined) => {
     if (!file) return;
@@ -36,7 +80,7 @@ export function InvoiceUploadPage() {
       return;
     }
     if (file.size > MAX_SIZE_BYTES) {
-      setError('Dung lượng tệp vượt quá giới hạn 20MB.');
+      setError('Dung lượng tệp vượt quá giới hạn 20MB theo quy định SRS.');
       setSelectedFile(null);
       return;
     }
@@ -50,29 +94,33 @@ export function InvoiceUploadPage() {
     validateAndSetFile(e.dataTransfer.files?.[0]);
   };
 
-  const handleStartUpload = () => {
+  const handleUpload = async () => {
     if (!selectedFile) {
       setError('Vui lòng chọn hoặc kéo thả tệp hóa đơn trước khi tải lên.');
       return;
     }
-    setStage('UPLOADING');
-    window.setTimeout(() => {
-      setStage('EXTRACTING');
-      window.setTimeout(() => {
-        const created = uploadMockInvoice({
-          fileName: selectedFile.name,
-          invoiceType,
-          supplierId: supplierId || undefined,
-        });
-        setCreatedInvoiceId(created.id);
-        setStage('DONE');
-        showToast(
-          `Đã tạo hóa đơn ${created.code}`,
-          'success',
-          'Mock AI đã hoàn tất trích xuất và đối soát ban đầu.'
-        );
-      }, 900);
-    }, 600);
+    setError('');
+    setUploading(true);
+    try {
+      const created = await invoiceApi.uploadInvoice(
+        selectedFile,
+        invoiceType,
+        supplierId || undefined
+      );
+      const dupWarning = created.files.some((f) => f.duplicateFileDetected);
+      showToast(
+        'Tải lên hóa đơn thành công',
+        dupWarning ? 'warning' : 'success',
+        dupWarning
+          ? 'Cảnh báo: Tệp này trùng mã băm SHA-256 với một hóa đơn đã tải trước đó.'
+          : 'Đã lưu vào MinIO Private Bucket và tạo hồ sơ hóa đơn.'
+      );
+      navigate(`/invoices/${created.id}`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Tải lên thất bại. Vui lòng thử lại.');
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -83,8 +131,8 @@ export function InvoiceUploadPage() {
             Tải tệp hóa đơn đầu vào
           </h2>
           <p className="font-body text-body-sm text-on-surface-muted">
-            Hệ thống lưu trữ bảo mật trên MinIO Private Bucket và tự động trích xuất dữ liệu bằng AI
-            (Mock AI ở giai đoạn MVP).
+            Hệ thống kiểm tra Magic Bytes, tính SHA-256 chống trùng file và lưu bảo mật trên MinIO
+            Private Bucket.
           </p>
         </div>
         <Button variant="secondary" icon="arrow_back" onClick={() => navigate('/invoices')}>
@@ -93,7 +141,6 @@ export function InvoiceUploadPage() {
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Upload Dropzone & Options */}
         <Card className="lg:col-span-8 flex flex-col gap-5">
           <div
             onDragOver={(e) => {
@@ -124,7 +171,7 @@ export function InvoiceUploadPage() {
                 Kéo thả tệp hóa đơn vào đây hoặc bấm để chọn từ máy tính
               </p>
               <p className="font-body text-body-sm text-on-surface-muted">
-                Hỗ trợ PDF (tối đa 10 trang), JPG, PNG · Dung lượng tối đa 20MB
+                Hỗ trợ PDF, JPG, PNG · Dung lượng tối đa 20MB
               </p>
             </div>
             {selectedFile && (
@@ -163,101 +210,45 @@ export function InvoiceUploadPage() {
             <FormSelect
               id="supplier-preselect"
               label="Nhà cung cấp (tùy chọn)"
-              hint="Để trống nếu muốn AI tự nhận diện theo MST trên hóa đơn."
+              hint="Chỉ hiển thị nhà cung cấp đang hoạt động (ACTIVE)."
               value={supplierId}
               onChange={(e) => setSupplierId(e.target.value)}
               options={[
-                { value: '', label: '— Tự động nhận diện bằng AI —' },
-                ...suppliers
-                  .filter((s) => s.status !== 'INACTIVE')
-                  .map((s) => ({ value: s.id, label: `${s.name} (${s.taxCode})` })),
+                { value: '', label: '— Chọn sau trong màn hình chi tiết —' },
+                ...suppliers.map((s) => ({
+                  value: s.id,
+                  label: `${s.name}${s.taxCode ? ` (${s.taxCode})` : ''}`,
+                })),
               ]}
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t border-outline-subtle">
-            {stage === 'IDLE' && (
-              <Button icon="auto_awesome" onClick={handleStartUpload}>
-                Tải lên & Chạy trích xuất AI
-              </Button>
-            )}
-            {stage === 'UPLOADING' && (
-              <Button loading>Đang tải tệp lên MinIO...</Button>
-            )}
-            {stage === 'EXTRACTING' && (
-              <Button loading>Mock AI đang trích xuất & đối soát...</Button>
-            )}
-            {stage === 'DONE' && createdInvoiceId && (
-              <>
-                <Button
-                  variant="secondary"
-                  icon="auto_awesome"
-                  onClick={() => navigate(`/invoices/${createdInvoiceId}/ai-result`)}
-                >
-                  Xem kết quả AI
-                </Button>
-                <Button
-                  icon="splitscreen"
-                  onClick={() => navigate(`/invoices/${createdInvoiceId}`)}
-                >
-                  Vào màn hình rà soát ngay
-                </Button>
-              </>
-            )}
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-outline-subtle">
+            <Button icon="upload_file" loading={uploading} onClick={handleUpload}>
+              Tải lên MinIO & Tạo hồ sơ hóa đơn
+            </Button>
           </div>
         </Card>
 
-        {/* Right Column: Pipeline Guide & Security Notice */}
         <Card className="lg:col-span-4 flex flex-col gap-4">
-          <h3 className="font-title text-title-lg text-on-surface">Quy trình xử lý tự động</h3>
-          <ol className="flex flex-col gap-3">
-            {[
-              {
-                step: '1',
-                title: 'Kiểm tra định dạng & Chống trùng SHA-256',
-                desc: 'Xác thực Magic Bytes và kiểm tra trùng file gốc trước khi lưu.',
-                done: stage !== 'IDLE',
-              },
-              {
-                step: '2',
-                title: 'Lưu trữ MinIO Private Bucket',
-                desc: 'File chỉ truy cập qua Presigned URL có thời hạn 5 phút.',
-                done: stage === 'EXTRACTING' || stage === 'DONE',
-              },
-              {
-                step: '3',
-                title: 'AI Trích xuất & Đối soát 3 lớp',
-                desc: 'Bóc tách số HĐ, MST, dòng hàng, thuế suất VAT kèm độ tin cậy.',
-                done: stage === 'DONE',
-              },
-              {
-                step: '4',
-                title: 'Kế toán rà soát (Human-in-the-Loop)',
-                desc: 'AI chỉ đề xuất dữ liệu, không tự quyết định phê duyệt hóa đơn.',
-                done: false,
-              },
-            ].map((item) => (
-              <li key={item.step} className="flex items-start gap-3">
-                <span
-                  className={`w-6 h-6 rounded-full flex items-center justify-center font-label text-label-sm shrink-0 mt-0.5 ${
-                    item.done
-                      ? 'bg-success-container text-on-success-container'
-                      : 'bg-primary-soft text-on-primary-soft'
-                  }`}
-                >
-                  {item.done ? '✓' : item.step}
-                </span>
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-label text-label-md text-on-surface">{item.title}</span>
-                  <span className="font-body text-[12px] text-on-surface-muted">{item.desc}</span>
-                </div>
-              </li>
-            ))}
-          </ol>
-
+          <h3 className="font-title text-title-lg text-on-surface">Bảo mật lưu trữ chứng từ</h3>
+          <ul className="flex flex-col gap-3 font-body text-body-sm text-on-surface-muted">
+            <li className="flex items-start gap-2">
+              <Icon name="verified_user" className="text-success shrink-0 mt-0.5" />
+              <span>Kiểm tra phần mở rộng, dung lượng (≤ 20MB) và Magic Bytes tệp gốc.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Icon name="lock" className="text-primary shrink-0 mt-0.5" />
+              <span>Lưu trong MinIO Private Bucket, không cho phép truy cập công khai.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Icon name="timer" className="text-warning shrink-0 mt-0.5" />
+              <span>Mọi lượt xem trước/tải về dùng Presigned URL có hiệu lực đúng 5 phút.</span>
+            </li>
+          </ul>
           <div className="mt-auto pt-3 border-t border-outline-subtle flex items-center justify-between">
-            <span className="font-label text-label-md text-on-surface-muted">AI Provider</span>
-            <StatusBadge label="Mock AI (Adapter)" tone="primary" icon="smart_toy" />
+            <span className="font-label text-label-md text-on-surface-muted">Trạng thái khởi tạo</span>
+            <StatusBadge label="UPLOADED · NOT_SUBMITTED" tone="primary" />
           </div>
         </Card>
       </div>
