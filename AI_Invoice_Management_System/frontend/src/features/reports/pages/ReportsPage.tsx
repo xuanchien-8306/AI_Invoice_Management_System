@@ -1,122 +1,170 @@
-import { useState } from 'react';
-import { useAppStore } from '../../../services/mock/mockStore';
-import { MONTHLY_EXPENSE_SERIES } from '../../../services/mock/mockData';
-import { formatDate, formatNumber, formatVnd } from '../../../utils/format';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../auth/context/AuthContext';
+import { ApiError } from '../../../services/api/apiClient';
+import {
+  reportingApi,
+  type ApAgingReportDto,
+  type ExpenseReportDto,
+  type InputVatReportDto,
+  type SupplierSummaryReportDto,
+} from '../../../services/api/reportingAuditNotificationApi';
+import { formatDate, formatVnd } from '../../../utils/format';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
-import { StatusBadge } from '../../../components/ui/Badge';
+import { PaymentStatusBadge, StatusBadge } from '../../../components/ui/Badge';
+import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/States';
 import { useToast } from '../../../components/ui/Toast';
 
-type ReportTab = 'AGING' | 'EXPENSE' | 'VAT' | 'SUPPLIER';
+type ReportTab = 'AP_AGING' | 'EXPENSE' | 'INPUT_VAT' | 'SUPPLIER';
 
 export function ReportsPage() {
-  const { invoices, suppliers } = useAppStore();
+  const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuth();
   const { showToast } = useToast();
-  const [activeTab, setActiveTab] = useState<ReportTab>('AGING');
-  const [period, setPeriod] = useState('Tháng 12/2026');
 
-  const validInvoices = invoices.filter((i) => i.processingStatus !== 'VOIDED');
+  const [activeTab, setActiveTab] = useState<ReportTab>('AP_AGING');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [agingBucket, setAgingBucket] = useState('');
+  const [taxRateCode, setTaxRateCode] = useState('');
+  const [query, setQuery] = useState('');
 
-  // AP Aging buckets
-  const unpaidInvoices = validInvoices.filter((i) => i.remainingAmount > 0);
-  const notDueTotal = unpaidInvoices
-    .filter((i) => !i.isOverdue)
-    .reduce((s, i) => s + i.remainingAmount, 0);
-  const overdue1To15 = unpaidInvoices
-    .filter((i) => i.isOverdue && i.overdueDays <= 15)
-    .reduce((s, i) => s + i.remainingAmount, 0);
-  const overdue16To30 = unpaidInvoices
-    .filter((i) => i.isOverdue && i.overdueDays > 15 && i.overdueDays <= 30)
-    .reduce((s, i) => s + i.remainingAmount, 0);
-  const overdueOver30 = unpaidInvoices
-    .filter((i) => i.isOverdue && i.overdueDays > 30)
-    .reduce((s, i) => s + i.remainingAmount, 0);
+  const [agingReport, setAgingReport] = useState<ApAgingReportDto | null>(null);
+  const [expenseReport, setExpenseReport] = useState<ExpenseReportDto | null>(null);
+  const [vatReport, setVatReport] = useState<InputVatReportDto | null>(null);
+  const [supplierReport, setSupplierReport] = useState<SupplierSummaryReportDto | null>(null);
 
-  // Expense by category
-  const expenseByCategory = Object.entries(
-    validInvoices.reduce<Record<string, number>>((acc, inv) => {
-      acc[inv.expenseCategory] = (acc[inv.expenseCategory] ?? 0) + inv.totalAmount;
-      return acc;
-    }, {})
-  ).sort((a, b) => b[1] - a[1]);
-  const totalExpense = expenseByCategory.reduce((s, [, v]) => s + v, 0) || 1;
+  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState('');
 
-  // VAT summary by rate
-  const vatGroups = Object.entries(
-    validInvoices.reduce<Record<string, { label: string; subtotal: number; vat: number; count: number }>>(
-      (acc, inv) => {
-        inv.lineItems.forEach((line) => {
-          const key = line.taxRateCode;
-          if (!acc[key]) {
-            acc[key] = {
-              label: `Thuế suất ${line.taxRatePercent}% (${key})`,
-              subtotal: 0,
-              vat: 0,
-              count: 0,
-            };
-          }
-          acc[key].subtotal += line.subtotal;
-          acc[key].vat += line.vatAmount;
-          acc[key].count += 1;
-        });
-        return acc;
-      },
-      {}
-    )
-  );
+  const canViewReports = user?.role === 'ACCOUNTANT' || user?.role === 'MANAGER';
 
-  // Supplier ranking
-  const rankedSuppliers = [...suppliers].sort((a, b) => b.totalInvoiced - a.totalInvoiced);
+  const loadReport = useCallback(async () => {
+    if (!isAuthenticated || !canViewReports) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      if (activeTab === 'AP_AGING') {
+        setAgingReport(await reportingApi.getApAging({ agingBucket: agingBucket || undefined, asOfDate: toDate || undefined }));
+      } else if (activeTab === 'EXPENSE') {
+        setExpenseReport(await reportingApi.getExpenses({ fromDate: fromDate || undefined, toDate: toDate || undefined }));
+      } else if (activeTab === 'INPUT_VAT') {
+        setVatReport(
+          await reportingApi.getInputVat({
+            fromDate: fromDate || undefined,
+            toDate: toDate || undefined,
+            taxRateCode: taxRateCode || undefined,
+          }),
+        );
+      } else {
+        setSupplierReport(
+          await reportingApi.getSuppliers({
+            fromDate: fromDate || undefined,
+            toDate: toDate || undefined,
+            query: query.trim() || undefined,
+          }),
+        );
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Không tải được dữ liệu báo cáo.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isAuthenticated, canViewReports, activeTab, fromDate, toDate, agingBucket, taxRateCode, query]);
 
-  const handleExport = () => {
-    showToast(`Đã xuất báo cáo (${activeTab}) kỳ ${period} ra file CSV`, 'success');
+  useEffect(() => {
+    loadReport();
+  }, [loadReport]);
+
+  const clearFilters = () => {
+    setFromDate('');
+    setToDate('');
+    setAgingBucket('');
+    setTaxRateCode('');
+    setQuery('');
   };
+
+  const handleExport = async (format: 'CSV' | 'XLSX') => {
+    setExporting(true);
+    try {
+      await reportingApi.exportReport(activeTab, format, {
+        fromDate: fromDate || undefined,
+        toDate: toDate || undefined,
+        agingBucket: agingBucket || undefined,
+        taxRateCode: taxRateCode || undefined,
+        query: query.trim() || undefined,
+      });
+      showToast(`Đã xuất báo cáo ${activeTab} ra file ${format}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Xuất báo cáo thất bại', 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  if (!isAuthenticated) {
+    return (
+      <EmptyState
+        icon="lock"
+        title="Vui lòng đăng nhập"
+        description="Đăng nhập bằng tài khoản Kế toán hoặc Quản lý để xem và xuất báo cáo."
+        action={<Button onClick={() => navigate('/login')}>Đăng nhập</Button>}
+      />
+    );
+  }
+
+  if (!canViewReports) {
+    return (
+      <EmptyState
+        icon="block"
+        title="Không có quyền truy cập báo cáo tài chính"
+        description="Chỉ Kế toán (ACCOUNTANT) và Quản lý (MANAGER) mới được xem và xuất 4 báo cáo nghiệp vụ."
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5">
       <section className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-0.5">
-          <h2 className="font-headline text-headline-md text-on-surface">
-            Trung tâm báo cáo nghiệp vụ
-          </h2>
+          <h2 className="font-headline text-headline-md text-on-surface">Trung tâm báo cáo nghiệp vụ</h2>
           <p className="font-body text-body-sm text-on-surface-muted">
-            Tổng hợp tuổi nợ (AP Aging), phân tích chi phí, bảng kê thuế GTGT (VAT) và xếp hạng nhà
-            cung cấp.
+            4 báo cáo chuẩn từ dữ liệu PostgreSQL thật, hỗ trợ xuất CSV (UTF-8 BOM) và Excel (.xlsx).
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label="Chọn kỳ báo cáo"
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
-            className="rounded-md border border-outline-subtle bg-surface-card px-3 py-2 font-label text-label-md"
-          >
-            <option value="Tháng 12/2026">Tháng 12/2026</option>
-            <option value="Quý 4/2026">Quý 4/2026</option>
-            <option value="Năm 2026">Năm 2026</option>
-          </select>
-          <Button variant="secondary" icon="download" onClick={handleExport}>
-            Xuất CSV / Excel
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" icon="download" loading={exporting} onClick={() => handleExport('CSV')}>
+            Xuất CSV
+          </Button>
+          <Button icon="table_view" loading={exporting} onClick={() => handleExport('XLSX')}>
+            Xuất Excel (.xlsx)
           </Button>
         </div>
       </section>
 
-      {/* 4 Report Tabs matching the 4 Stitch Report screens */}
-      <div className="flex flex-wrap gap-2 border-b border-outline-subtle pb-3">
-        {[
-          { id: 'AGING' as const, label: 'Báo cáo tuổi nợ (AP Aging)' },
-          { id: 'EXPENSE' as const, label: 'Báo cáo chi phí' },
-          { id: 'VAT' as const, label: 'Báo cáo thuế GTGT (VAT)' },
-          { id: 'SUPPLIER' as const, label: 'Báo cáo nhà cung cấp' },
-        ].map((t) => (
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-outline-subtle pb-2">
+        {(
+          [
+            { key: 'AP_AGING', label: '1. Tuổi nợ phải trả (AP Aging)' },
+            { key: 'EXPENSE', label: '2. Báo cáo chi phí' },
+            { key: 'INPUT_VAT', label: '3. Bảng kê VAT đầu vào' },
+            { key: 'SUPPLIER', label: '4. Tổng hợp nhà cung cấp' },
+          ] as Array<{ key: ReportTab; label: string }>
+        ).map((t) => (
           <button
-            key={t.id}
+            key={t.key}
             type="button"
-            onClick={() => setActiveTab(t.id)}
-            className={`px-4 py-2 rounded-md font-label text-label-md transition-colors ${
-              activeTab === t.id
+            onClick={() => setActiveTab(t.key)}
+            className={`px-3.5 py-2 rounded-md font-label text-label-md transition-colors ${
+              activeTab === t.key
                 ? 'bg-primary text-on-primary'
-                : 'bg-surface-card border border-outline-subtle text-on-surface-muted hover:text-on-surface hover:bg-surface-subtle'
+                : 'bg-surface-card border border-outline-subtle text-on-surface-muted hover:text-on-surface'
             }`}
           >
             {t.label}
@@ -124,282 +172,285 @@ export function ReportsPage() {
         ))}
       </div>
 
-      {/* TAB 1: AP AGING */}
-      {activeTab === 'AGING' && (
-        <div className="flex flex-col gap-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Filters */}
+      <Card className="flex flex-wrap items-end gap-3">
+        {activeTab !== 'AP_AGING' && (
+          <div>
+            <label className="block text-xs text-on-surface-muted mb-1">Từ ngày</label>
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-9 px-2.5 rounded-md bg-surface border border-outline-subtle text-body-sm"
+            />
+          </div>
+        )}
+        <div>
+          <label className="block text-xs text-on-surface-muted mb-1">
+            {activeTab === 'AP_AGING' ? 'Tính đến ngày' : 'Đến ngày'}
+          </label>
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="h-9 px-2.5 rounded-md bg-surface border border-outline-subtle text-body-sm"
+          />
+        </div>
+        {activeTab === 'AP_AGING' && (
+          <div>
+            <label className="block text-xs text-on-surface-muted mb-1">Nhóm tuổi nợ</label>
+            <select
+              value={agingBucket}
+              onChange={(e) => setAgingBucket(e.target.value)}
+              className="h-9 px-2.5 rounded-md bg-surface border border-outline-subtle text-body-sm"
+            >
+              <option value="">Tất cả nhóm</option>
+              <option value="NOT_DUE">Chưa đến hạn</option>
+              <option value="OVERDUE_1_15">Quá hạn 1–15 ngày</option>
+              <option value="OVERDUE_16_30">Quá hạn 16–30 ngày</option>
+              <option value="OVERDUE_OVER_30">Quá hạn &gt; 30 ngày</option>
+              <option value="NO_DUE_DATE">Chưa có ngày đến hạn</option>
+            </select>
+          </div>
+        )}
+        {activeTab === 'INPUT_VAT' && (
+          <div>
+            <label className="block text-xs text-on-surface-muted mb-1">Mức thuế suất</label>
+            <select
+              value={taxRateCode}
+              onChange={(e) => setTaxRateCode(e.target.value)}
+              className="h-9 px-2.5 rounded-md bg-surface border border-outline-subtle text-body-sm"
+            >
+              <option value="">Tất cả thuế suất</option>
+              <option value="VAT_0">VAT 0%</option>
+              <option value="VAT_5">VAT 5%</option>
+              <option value="VAT_8">VAT 8%</option>
+              <option value="VAT_10">VAT 10%</option>
+              <option value="KCT">Không chịu thuế (KCT)</option>
+              <option value="KKKNT">KKKNT</option>
+            </select>
+          </div>
+        )}
+        {activeTab === 'SUPPLIER' && (
+          <div className="min-w-[200px]">
+            <label className="block text-xs text-on-surface-muted mb-1">Tìm nhà cung cấp</label>
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Tên hoặc mã số thuế..."
+              className="w-full h-9 px-2.5 rounded-md bg-surface border border-outline-subtle text-body-sm"
+            />
+          </div>
+        )}
+        <Button variant="ghost" icon="filter_alt_off" onClick={clearFilters}>
+          Xóa bộ lọc
+        </Button>
+      </Card>
+
+      {loading ? (
+        <LoadingState message="Đang truy vấn dữ liệu báo cáo..." />
+      ) : error ? (
+        <ErrorState description={error} onRetry={loadReport} />
+      ) : activeTab === 'AP_AGING' && agingReport ? (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <Card className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-muted">Trong hạn thanh toán</span>
-              <span className="font-headline text-headline-lg text-success tabular-nums">
-                {formatVnd(notDueTotal)}
-              </span>
+              <span className="text-xs text-on-surface-muted">Chưa đến hạn ({agingReport.summary.notDueCount})</span>
+              <strong className="text-title-lg tabular-nums">{formatVnd(agingReport.summary.notDueAmount)}</strong>
             </Card>
             <Card className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-muted">Quá hạn 1 – 15 ngày</span>
-              <span className="font-headline text-headline-lg text-warning tabular-nums">
-                {formatVnd(overdue1To15)}
-              </span>
+              <span className="text-xs text-on-surface-muted">Quá hạn 1–15 ngày ({agingReport.summary.overdue1To15Count})</span>
+              <strong className="text-title-lg text-warning tabular-nums">{formatVnd(agingReport.summary.overdue1To15Amount)}</strong>
             </Card>
             <Card className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-muted">Quá hạn 16 – 30 ngày</span>
-              <span className="font-headline text-headline-lg text-error tabular-nums">
-                {formatVnd(overdue16To30)}
-              </span>
+              <span className="text-xs text-on-surface-muted">Quá hạn 16–30 ngày ({agingReport.summary.overdue16To30Count})</span>
+              <strong className="text-title-lg text-error tabular-nums">{formatVnd(agingReport.summary.overdue16To30Amount)}</strong>
             </Card>
             <Card className="flex flex-col gap-1">
-              <span className="font-label text-label-md text-on-surface-muted">Quá hạn trên 30 ngày</span>
-              <span className="font-headline text-headline-lg text-error tabular-nums">
-                {formatVnd(overdueOver30)}
-              </span>
+              <span className="text-xs text-on-surface-muted">Quá hạn &gt; 30 ngày ({agingReport.summary.overdueOver30Count})</span>
+              <strong className="text-title-lg text-error tabular-nums">{formatVnd(agingReport.summary.overdueOver30Amount)}</strong>
             </Card>
           </div>
-
-          <Card className="flex flex-col gap-3">
-            <h3 className="font-title text-title-lg text-on-surface">
-              Chi tiết công nợ theo hóa đơn chưa thanh toán hết
-            </h3>
+          <Card className="p-0 overflow-hidden">
+            {agingReport.items.length === 0 ? (
+              <EmptyState icon="verified" title="Không có công nợ tồn đọng" description="Tất cả hóa đơn trong phạm vi lọc đã được thanh toán đủ." />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-outline-subtle bg-surface text-xs text-on-surface-muted">
+                      <th className="py-2.5 px-3">Hóa đơn</th>
+                      <th className="py-2.5 px-3">Nhà cung cấp</th>
+                      <th className="py-2.5 px-3">Hạn TT</th>
+                      <th className="py-2.5 px-3 text-right">Tổng tiền</th>
+                      <th className="py-2.5 px-3 text-right">Đã trả</th>
+                      <th className="py-2.5 px-3 text-right">Còn lại</th>
+                      <th className="py-2.5 px-3">Quá hạn</th>
+                      <th className="py-2.5 px-3">Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-subtle text-body-sm">
+                    {agingReport.items.map((i) => (
+                      <tr key={i.invoiceId} className="hover:bg-surface">
+                        <td className="py-2.5 px-3">
+                          <button type="button" onClick={() => navigate(`/invoices/${i.invoiceId}`)} className="text-primary hover:underline font-label">
+                            {i.invoiceSeries ? `${i.invoiceSeries}/${i.invoiceNumber ?? ''}` : `#${i.invoiceId.slice(0, 8)}`}
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-3">{i.supplierName}</td>
+                        <td className="py-2.5 px-3 tabular-nums">{i.dueDate ? formatDate(i.dueDate) : 'Chưa có'}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{formatVnd(i.totalAmount)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-success">{formatVnd(i.paidAmount)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-label text-primary">{formatVnd(i.remainingAmount)}</td>
+                        <td className="py-2.5 px-3 tabular-nums">{i.overdueDays > 0 ? `${i.overdueDays} ngày` : '—'}</td>
+                        <td className="py-2.5 px-3"><PaymentStatusBadge status={i.paymentStatus} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      ) : activeTab === 'EXPENSE' && expenseReport ? (
+        <Card className="p-0 overflow-hidden">
+          {expenseReport.items.length === 0 ? (
+            <EmptyState icon="bar_chart" title="Chưa có dữ liệu chi phí" description="Thử mở rộng khoảng ngày hoặc xóa bộ lọc." />
+          ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-outline-subtle bg-surface">
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">Mã HĐ</th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Nhà cung cấp
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Ngày đến hạn
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Còn phải trả
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Nhóm tuổi nợ
-                    </th>
+                  <tr className="border-b border-outline-subtle bg-surface text-xs text-on-surface-muted">
+                    <th className="py-2.5 px-3">Hóa đơn</th>
+                    <th className="py-2.5 px-3">Ngày lập</th>
+                    <th className="py-2.5 px-3">Nhà cung cấp</th>
+                    <th className="py-2.5 px-3">Danh mục</th>
+                    <th className="py-2.5 px-3 text-right">Trước thuế</th>
+                    <th className="py-2.5 px-3 text-right">VAT</th>
+                    <th className="py-2.5 px-3 text-right">Tổng tiền</th>
+                    <th className="py-2.5 px-3 text-right">Còn nợ</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-outline-subtle">
-                  {unpaidInvoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-surface">
-                      <td className="py-3 px-3 font-label text-label-md text-primary tabular-nums">
-                        {inv.code}
-                      </td>
-                      <td className="py-3 px-3 font-body text-body-sm">{inv.supplierName}</td>
-                      <td className="py-3 px-3 font-body text-body-sm tabular-nums">
-                        {formatDate(inv.dueDate)}
-                      </td>
-                      <td className="py-3 px-3 text-right font-label text-label-md tabular-nums">
-                        {formatVnd(inv.remainingAmount)}
-                      </td>
-                      <td className="py-3 px-3">
-                        <StatusBadge
-                          label={inv.isOverdue ? `Quá hạn ${inv.overdueDays} ngày` : 'Trong hạn'}
-                          tone={inv.isOverdue ? 'error' : 'success'}
-                          icon={inv.isOverdue ? 'warning' : 'schedule'}
-                        />
-                      </td>
+                <tbody className="divide-y divide-outline-subtle text-body-sm">
+                  {expenseReport.items.map((i) => (
+                    <tr key={i.invoiceId} className="hover:bg-surface">
+                      <td className="py-2.5 px-3 font-label">{i.invoiceSeries ? `${i.invoiceSeries}/${i.invoiceNumber ?? ''}` : `#${i.invoiceId.slice(0, 8)}`}</td>
+                      <td className="py-2.5 px-3 tabular-nums">{i.issueDate ? formatDate(i.issueDate) : '—'}</td>
+                      <td className="py-2.5 px-3">{i.supplierName}</td>
+                      <td className="py-2.5 px-3">{i.categoryName}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatVnd(i.subtotal)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatVnd(i.vatAmount)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums font-label">{formatVnd(i.totalAmount)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-primary">{formatVnd(i.remainingAmount)}</td>
                     </tr>
                   ))}
+                  <tr className="bg-surface font-label">
+                    <td colSpan={4} className="py-3 px-3">TỔNG CỘNG ({expenseReport.items.length} hóa đơn)</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(expenseReport.totalSubtotal)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(expenseReport.totalVat)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(expenseReport.totalAmount)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums text-primary">{formatVnd(expenseReport.totalRemaining)}</td>
+                  </tr>
                 </tbody>
               </table>
             </div>
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 2: EXPENSE REPORT */}
-      {activeTab === 'EXPENSE' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <Card className="lg:col-span-6 flex flex-col gap-4">
-            <h3 className="font-title text-title-lg text-on-surface">Chi phí theo danh mục</h3>
-            <div className="flex flex-col gap-3.5">
-              {expenseByCategory.map(([cat, val]) => {
-                const pct = Math.round((val / totalExpense) * 100);
-                return (
-                  <div key={cat} className="flex flex-col gap-1">
-                    <div className="flex justify-between font-body text-body-sm">
-                      <span className="font-label text-on-surface">{cat}</span>
-                      <span className="tabular-nums text-on-surface-muted">
-                        {formatVnd(val)} ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-surface-subtle overflow-hidden">
-                      <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-
-          <Card className="lg:col-span-6 flex flex-col gap-4">
-            <h3 className="font-title text-title-lg text-on-surface">Xu hướng chi phí 6 tháng</h3>
-            <div className="flex flex-col gap-3">
-              {MONTHLY_EXPENSE_SERIES.map((m) => (
-                <div key={m.month} className="flex items-center gap-3">
-                  <span className="w-16 font-label text-label-md text-on-surface-muted">
-                    {m.month}
-                  </span>
-                  <div className="flex-1 h-3 rounded-full bg-surface-subtle overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${m.isCurrent ? 'bg-primary' : 'bg-outline'}`}
-                      style={{ width: `${Math.round((m.amountMillions / 1400) * 100)}%` }}
-                    />
-                  </div>
-                  <span className="w-24 text-right font-label text-label-md tabular-nums">
-                    {formatNumber(m.amountMillions)} tr ₫
-                  </span>
-                </div>
-              ))}
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 3: VAT REPORT */}
-      {activeTab === 'VAT' && (
-        <div className="flex flex-col gap-5">
-          <Card className="flex flex-col gap-3">
-            <h3 className="font-title text-title-lg text-on-surface">
-              Tổng hợp thuế GTGT đầu vào theo mức thuế suất
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-outline-subtle bg-surface">
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Nhóm thuế suất
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Số dòng hàng
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Giá trị trước thuế
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Tiền thuế GTGT
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-subtle">
-                  {vatGroups.map(([code, g]) => (
-                    <tr key={code}>
-                      <td className="py-3 px-3 font-label text-label-md">{g.label}</td>
-                      <td className="py-3 px-3 text-right tabular-nums">{g.count}</td>
-                      <td className="py-3 px-3 text-right tabular-nums">{formatVnd(g.subtotal)}</td>
-                      <td className="py-3 px-3 text-right font-label text-primary tabular-nums">
-                        {formatVnd(g.vat)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-
-          <Card className="flex flex-col gap-3">
-            <h3 className="font-title text-title-lg text-on-surface">
-              Bảng kê hóa đơn đầu vào kê khai VAT ({validInvoices.length})
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-outline-subtle bg-surface">
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Ký hiệu / Số HĐ
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Ngày lập
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                      Nhà cung cấp / MST
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Trước thuế
-                    </th>
-                    <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                      Tiền VAT
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-outline-subtle">
-                  {validInvoices.map((inv) => (
-                    <tr key={inv.id}>
-                      <td className="py-2.5 px-3 font-label text-label-md tabular-nums">
-                        {inv.invoiceSeries} · {inv.invoiceNumber}
-                      </td>
-                      <td className="py-2.5 px-3 font-body text-body-sm tabular-nums">
-                        {formatDate(inv.issueDate)}
-                      </td>
-                      <td className="py-2.5 px-3 font-body text-body-sm">
-                        {inv.supplierName}{' '}
-                        <span className="text-on-surface-muted">({inv.supplierTaxCode})</span>
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatVnd(inv.subtotal)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-label text-primary tabular-nums">
-                        {formatVnd(inv.vatAmount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 4: SUPPLIER REPORT */}
-      {activeTab === 'SUPPLIER' && (
-        <Card className="flex flex-col gap-3">
-          <h3 className="font-title text-title-lg text-on-surface">
-            Xếp hạng nhà cung cấp theo giá trị giao dịch
-          </h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-outline-subtle bg-surface">
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">#</th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted">
-                    Nhà cung cấp
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                    Số hóa đơn
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                    Tổng giá trị
-                  </th>
-                  <th className="py-2.5 px-3 font-label text-label-md text-on-surface-muted text-right">
-                    Công nợ hiện tại
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-outline-subtle">
-                {rankedSuppliers.map((sup, idx) => (
-                  <tr key={sup.id} className="hover:bg-surface">
-                    <td className="py-3 px-3 font-label text-label-md text-on-surface-muted">
-                      {idx + 1}
-                    </td>
-                    <td className="py-3 px-3">
-                      <p className="font-label text-label-md text-on-surface">{sup.name}</p>
-                      <p className="font-body text-[12px] text-on-surface-muted">
-                        MST: {sup.taxCode} · {sup.category}
-                      </p>
-                    </td>
-                    <td className="py-3 px-3 text-right tabular-nums">{sup.invoiceCount}</td>
-                    <td className="py-3 px-3 text-right font-label text-label-md tabular-nums">
-                      {formatVnd(sup.totalInvoiced)}
-                    </td>
-                    <td className="py-3 px-3 text-right font-label text-primary tabular-nums">
-                      {formatVnd(sup.outstandingDebt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          )}
         </Card>
-      )}
+      ) : activeTab === 'INPUT_VAT' && vatReport ? (
+        <Card className="p-0 overflow-hidden">
+          {vatReport.items.length === 0 ? (
+            <EmptyState
+              icon="receipt"
+              title="Chưa có dữ liệu VAT đầu vào"
+              description="Bảng kê VAT đầu vào chỉ tổng hợp các hóa đơn đã được phê duyệt (APPROVED) và chưa hủy."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-outline-subtle bg-surface text-xs text-on-surface-muted">
+                    <th className="py-2.5 px-3">Hóa đơn</th>
+                    <th className="py-2.5 px-3">Ngày lập</th>
+                    <th className="py-2.5 px-3">Nhà cung cấp & MST</th>
+                    <th className="py-2.5 px-3">Thuế suất</th>
+                    <th className="py-2.5 px-3 text-right">Giá trị trước thuế</th>
+                    <th className="py-2.5 px-3 text-right">Tiền VAT</th>
+                    <th className="py-2.5 px-3 text-right">Tổng có thuế</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-subtle text-body-sm">
+                  {vatReport.items.map((i, idx) => (
+                    <tr key={`${i.invoiceId}-${i.taxRateCode}-${idx}`} className="hover:bg-surface">
+                      <td className="py-2.5 px-3 font-label">{i.invoiceSeries ? `${i.invoiceSeries}/${i.invoiceNumber ?? ''}` : `#${i.invoiceId.slice(0, 8)}`}</td>
+                      <td className="py-2.5 px-3 tabular-nums">{i.issueDate ? formatDate(i.issueDate) : '—'}</td>
+                      <td className="py-2.5 px-3">
+                        <div>{i.sellerName}</div>
+                        <div className="text-xs text-on-surface-muted">{i.sellerTaxCode ?? ''}</div>
+                      </td>
+                      <td className="py-2.5 px-3"><StatusBadge label={i.taxRateLabel} tone="primary" /></td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatVnd(i.taxableAmount)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatVnd(i.vatAmount)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums font-label">{formatVnd(i.totalWithVat)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-surface font-label">
+                    <td colSpan={4} className="py-3 px-3">TỔNG CỘNG</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(vatReport.totalTaxableAmount)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(vatReport.totalVatAmount)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(vatReport.totalWithVat)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : activeTab === 'SUPPLIER' && supplierReport ? (
+        <Card className="p-0 overflow-hidden">
+          {supplierReport.items.length === 0 ? (
+            <EmptyState icon="storefront" title="Chưa có nhà cung cấp nào" description="Không có nhà cung cấp khớp điều kiện lọc." />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-outline-subtle bg-surface text-xs text-on-surface-muted">
+                    <th className="py-2.5 px-3">Nhà cung cấp</th>
+                    <th className="py-2.5 px-3">MST</th>
+                    <th className="py-2.5 px-3">Trạng thái</th>
+                    <th className="py-2.5 px-3 text-right">Số HĐ</th>
+                    <th className="py-2.5 px-3 text-right">Tổng hóa đơn</th>
+                    <th className="py-2.5 px-3 text-right">Đã thanh toán</th>
+                    <th className="py-2.5 px-3 text-right">Còn nợ</th>
+                    <th className="py-2.5 px-3 text-right">Quá hạn</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-subtle text-body-sm">
+                  {supplierReport.items.map((s) => (
+                    <tr key={s.supplierId} className="hover:bg-surface">
+                      <td className="py-2.5 px-3 font-label">{s.supplierName}</td>
+                      <td className="py-2.5 px-3 tabular-nums">{s.taxCode}</td>
+                      <td className="py-2.5 px-3"><StatusBadge label={s.status} tone={s.status === 'ACTIVE' ? 'success' : 'warning'} /></td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{s.invoiceCount}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{formatVnd(s.totalInvoiced)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-success">{formatVnd(s.totalPaid)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-primary font-label">{formatVnd(s.totalRemaining)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-error">{s.overdueCount}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-surface font-label">
+                    <td colSpan={3} className="py-3 px-3">TỔNG CỘNG ({supplierReport.totalSuppliers} NCC)</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{supplierReport.totalInvoices}</td>
+                    <td className="py-3 px-3 text-right tabular-nums">{formatVnd(supplierReport.totalInvoiced)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums text-success">{formatVnd(supplierReport.totalPaid)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums text-primary">{formatVnd(supplierReport.totalRemaining)}</td>
+                    <td />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : null}
     </div>
   );
 }

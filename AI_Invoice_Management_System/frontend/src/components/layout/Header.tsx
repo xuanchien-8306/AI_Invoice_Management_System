@@ -10,6 +10,7 @@ interface HeaderProps {
   breadcrumbs: BreadcrumbItem[];
   onOpenMobileMenu: () => void;
   notifications: NotificationItem[];
+  onMarkRead?: (id: string) => void;
   onMarkAllRead: () => void;
 }
 
@@ -24,6 +25,7 @@ export function Header({
   breadcrumbs,
   onOpenMobileMenu,
   notifications,
+  onMarkRead,
   onMarkAllRead,
 }: HeaderProps) {
   const navigate = useNavigate();
@@ -151,26 +153,35 @@ export function Header({
                 )}
               </div>
               <div className="max-h-80 overflow-y-auto divide-y divide-outline-subtle">
-                {notifications.map((item) => (
-                  <Link
-                    key={item.id}
-                    to={item.linkTo}
-                    onClick={() => setNotifOpen(false)}
-                    className={`block px-4 py-3 hover:bg-surface transition-colors ${
-                      !item.read ? 'bg-primary-soft/30' : ''
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="font-label text-label-md text-on-surface">{item.title}</span>
-                      <span className="font-body text-[11px] text-on-surface-muted shrink-0">
-                        {item.timeAgo}
-                      </span>
-                    </div>
-                    <p className="font-body text-body-sm text-on-surface-muted mt-0.5">
-                      {item.description}
-                    </p>
-                  </Link>
-                ))}
+                {notifications.length === 0 ? (
+                  <div className="px-4 py-6 text-center font-body text-body-sm text-on-surface-muted">
+                    Chưa có thông báo nào.
+                  </div>
+                ) : (
+                  notifications.map((item) => (
+                    <Link
+                      key={item.id}
+                      to={item.linkTo}
+                      onClick={() => {
+                        if (!item.read && onMarkRead) onMarkRead(item.id);
+                        setNotifOpen(false);
+                      }}
+                      className={`block px-4 py-3 hover:bg-surface transition-colors ${
+                        !item.read ? 'bg-primary-soft/30' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-label text-label-md text-on-surface">{item.title}</span>
+                        <span className="font-body text-[11px] text-on-surface-muted shrink-0">
+                          {item.timeAgo}
+                        </span>
+                      </div>
+                      <p className="font-body text-body-sm text-on-surface-muted mt-0.5">
+                        {item.description}
+                      </p>
+                    </Link>
+                  ))
+                )}
               </div>
             </div>
           )}

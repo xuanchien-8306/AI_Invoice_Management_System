@@ -1,7 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import type { BreadcrumbItem } from '../../types/common';
-import { useAppStore } from '../../services/mock/mockStore';
+import type { BreadcrumbItem, NotificationItem } from '../../types/common';
+import { useAuth } from '../../features/auth/context/AuthContext';
+import {
+  notificationApi,
+  reportingApi,
+  type NotificationDto,
+} from '../../services/api/reportingAuditNotificationApi';
+import { formatDate } from '../../utils/format';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 
@@ -117,6 +123,12 @@ function resolveRouteMeta(pathname: string): RouteMeta {
       breadcrumbs: [{ label: 'Trang chủ', to: '/' }, { label: 'Báo cáo' }],
     };
   }
+  if (pathname.startsWith('/reconciliation')) {
+    return {
+      title: 'Cảnh báo đối soát 3 lớp',
+      breadcrumbs: [{ label: 'Trang chủ', to: '/' }, { label: 'Cảnh báo đối soát' }],
+    };
+  }
   if (pathname.startsWith('/audit')) {
     return {
       title: 'Nhật ký hoạt động',
@@ -141,14 +153,78 @@ function resolveRouteMeta(pathname: string): RouteMeta {
   };
 }
 
+function toNotificationItem(n: NotificationDto): NotificationItem {
+  const linkTo =
+    n.targetEntityType === 'INVOICE' && n.targetEntityId
+      ? n.eventType === 'INVOICE_SUBMITTED'
+        ? `/approvals/${n.targetEntityId}`
+        : `/invoices/${n.targetEntityId}`
+      : '/invoices';
+  const severity: NotificationItem['severity'] =
+    n.eventType.includes('REJECTED') || n.eventType.includes('REVOKED') || n.eventType.includes('VOIDED')
+      ? 'warning'
+      : 'info';
+  return {
+    id: n.id,
+    title: n.title,
+    description: n.body,
+    timeAgo: formatDate(n.createdAt),
+    severity,
+    read: n.read,
+    linkTo,
+  };
+}
+
 export function AppLayout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
+  const { isAuthenticated } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { invoices, notifications, markAllNotificationsRead } = useAppStore();
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
 
-  const pendingApprovalsCount = invoices.filter(
-    (inv) => inv.approvalStatus === 'PENDING_APPROVAL'
-  ).length;
+  const loadHeaderData = useCallback(async () => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setPendingApprovalsCount(0);
+      return;
+    }
+    try {
+      const [notifRes, dashRes] = await Promise.all([
+        notificationApi.list(false, 0, 15).catch(() => null),
+        reportingApi.getDashboardSummary().catch(() => null),
+      ]);
+      if (notifRes) setNotifications(notifRes.items.map(toNotificationItem));
+      if (dashRes) setPendingApprovalsCount(dashRes.pendingApprovalCount);
+    } catch {
+      // Ignore transient polling failures
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadHeaderData();
+    if (!isAuthenticated) return;
+    const timer = window.setInterval(loadHeaderData, 30000);
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, loadHeaderData]);
+
+  const handleMarkRead = async (id: string) => {
+    try {
+      await notificationApi.markRead(id);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await notificationApi.markAllRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    } catch {
+      // ignore
+    }
+  };
+
   const meta = resolveRouteMeta(pathname);
 
   return (
@@ -164,7 +240,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
           breadcrumbs={meta.breadcrumbs}
           onOpenMobileMenu={() => setMobileOpen(true)}
           notifications={notifications}
-          onMarkAllRead={markAllNotificationsRead}
+          onMarkRead={handleMarkRead}
+          onMarkAllRead={handleMarkAllRead}
         />
         <main className="p-4 lg:p-6 flex flex-col gap-5 max-w-[1440px] w-full mx-auto flex-1">
           {children}

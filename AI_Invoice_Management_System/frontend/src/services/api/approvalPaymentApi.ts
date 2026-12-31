@@ -80,45 +80,45 @@ export interface CreatePaymentPayload {
 
 export const approvalPaymentApi = {
   submitForApproval(invoiceId: string) {
-    return apiRequest<InvoiceDetailDto>(`/api/v1/invoices/${invoiceId}/submit`, {
+    return apiRequest<InvoiceDetailDto>(`/invoices/${invoiceId}/submit`, {
       method: 'POST',
     });
   },
 
   approveInvoice(invoiceId: string, reason?: string) {
-    return apiRequest<InvoiceDetailDto>(`/api/v1/invoices/${invoiceId}/approve`, {
+    return apiRequest<InvoiceDetailDto>(`/invoices/${invoiceId}/approve`, {
       method: 'POST',
       body: JSON.stringify({ reason: reason ?? '' }),
     });
   },
 
   requestRevision(invoiceId: string, reason: string) {
-    return apiRequest<InvoiceDetailDto>(`/api/v1/invoices/${invoiceId}/request-revision`, {
+    return apiRequest<InvoiceDetailDto>(`/invoices/${invoiceId}/request-revision`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     });
   },
 
   rejectInvoice(invoiceId: string, reason: string) {
-    return apiRequest<InvoiceDetailDto>(`/api/v1/invoices/${invoiceId}/reject`, {
+    return apiRequest<InvoiceDetailDto>(`/invoices/${invoiceId}/reject`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     });
   },
 
   revokeApproval(invoiceId: string, reason: string) {
-    return apiRequest<InvoiceDetailDto>(`/api/v1/invoices/${invoiceId}/revoke-approval`, {
+    return apiRequest<InvoiceDetailDto>(`/invoices/${invoiceId}/revoke-approval`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     });
   },
 
   getApprovalHistory(invoiceId: string) {
-    return apiRequest<InvoiceApprovalHistoryDto>(`/api/v1/invoices/${invoiceId}/approvals`);
+    return apiRequest<InvoiceApprovalHistoryDto>(`/invoices/${invoiceId}/approvals`);
   },
 
   createPayment(invoiceId: string, idempotencyKey: string, payload: CreatePaymentPayload) {
-    return apiRequest<PaymentDto>(`/api/v1/invoices/${invoiceId}/payments`, {
+    return apiRequest<PaymentDto>(`/invoices/${invoiceId}/payments`, {
       method: 'POST',
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(payload),
@@ -126,7 +126,7 @@ export const approvalPaymentApi = {
   },
 
   listInvoicePayments(invoiceId: string) {
-    return apiRequest<PaymentDto[]>(`/api/v1/invoices/${invoiceId}/payments`);
+    return apiRequest<PaymentDto[]>(`/invoices/${invoiceId}/payments`);
   },
 
   listAllPayments(params: {
@@ -142,11 +142,11 @@ export const approvalPaymentApi = {
     if (params.query) qs.set('query', params.query);
     qs.set('page', String(params.page ?? 0));
     qs.set('size', String(params.size ?? 20));
-    return apiRequest<PageResponseDto<PaymentDto>>(`/api/v1/payments?${qs.toString()}`);
+    return apiRequest<PageResponseDto<PaymentDto>>(`/payments?${qs.toString()}`);
   },
 
   voidPayment(paymentId: string, reason: string) {
-    return apiRequest<PaymentDto>(`/api/v1/payments/${paymentId}/void`, {
+    return apiRequest<PaymentDto>(`/payments/${paymentId}/void`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
     });

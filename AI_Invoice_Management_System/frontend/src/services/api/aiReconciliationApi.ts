@@ -160,43 +160,43 @@ export const MOCK_AI_SCENARIOS = [
 
 export const aiReconciliationApi = {
   triggerExtraction(invoiceId: string, body?: { fileId?: string; scenario?: string }) {
-    return apiRequest<AiExtractionDto>(`/api/v1/invoices/${invoiceId}/ai-extraction`, {
+    return apiRequest<AiExtractionDto>(`/invoices/${invoiceId}/ai-extraction`, {
       method: 'POST',
       body: JSON.stringify(body ?? {}),
     });
   },
 
   getLatestExtraction(invoiceId: string) {
-    return apiRequest<AiExtractionDto>(`/api/v1/invoices/${invoiceId}/ai-extraction`);
+    return apiRequest<AiExtractionDto>(`/invoices/${invoiceId}/ai-extraction`);
   },
 
   getExtractionHistory(invoiceId: string) {
-    return apiRequest<AiExtractionDto[]>(`/api/v1/invoices/${invoiceId}/ai-extraction/history`);
+    return apiRequest<AiExtractionDto[]>(`/invoices/${invoiceId}/ai-extraction/history`);
   },
 
   evaluateFields(invoiceId: string, fields: Array<{ fieldName: string; confirmedValue: string | null }>) {
-    return apiRequest<FieldEvaluationDto[]>(`/api/v1/invoices/${invoiceId}/ai-extraction/evaluate`, {
+    return apiRequest<FieldEvaluationDto[]>(`/invoices/${invoiceId}/ai-extraction/evaluate`, {
       method: 'POST',
       body: JSON.stringify({ fields }),
     });
   },
 
   applyExtraction(invoiceId: string, payload: ApplyExtractionPayload) {
-    return apiRequest<InvoiceDetailDto>(`/api/v1/invoices/${invoiceId}/ai-extraction/apply`, {
+    return apiRequest<InvoiceDetailDto>(`/invoices/${invoiceId}/ai-extraction/apply`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
   runReconciliation(invoiceId: string) {
-    return apiRequest<InvoiceReconciliationDto>(`/api/v1/invoices/${invoiceId}/reconciliation/rerun`, {
+    return apiRequest<InvoiceReconciliationDto>(`/invoices/${invoiceId}/reconciliation/rerun`, {
       method: 'POST',
       body: JSON.stringify({}),
     });
   },
 
   getInvoiceReconciliation(invoiceId: string) {
-    return apiRequest<InvoiceReconciliationDto>(`/api/v1/invoices/${invoiceId}/reconciliation`);
+    return apiRequest<InvoiceReconciliationDto>(`/invoices/${invoiceId}/reconciliation`);
   },
 
   listAlerts(params: {
@@ -214,15 +214,15 @@ export const aiReconciliationApi = {
     if (params.query) qs.set('query', params.query);
     qs.set('page', String(params.page ?? 0));
     qs.set('size', String(params.size ?? 20));
-    return apiRequest<PageResponseDto<ReconciliationAlertDto>>(`/api/v1/reconciliation/alerts?${qs.toString()}`);
+    return apiRequest<PageResponseDto<ReconciliationAlertDto>>(`/reconciliation/alerts?${qs.toString()}`);
   },
 
   getAlertDetail(alertId: string) {
-    return apiRequest<ReconciliationAlertDto>(`/api/v1/reconciliation/alerts/${alertId}`);
+    return apiRequest<ReconciliationAlertDto>(`/reconciliation/alerts/${alertId}`);
   },
 
   handleAlert(alertId: string, payload: { action: 'ACKNOWLEDGE' | 'OVERRIDE'; reason?: string }) {
-    return apiRequest<ReconciliationAlertDto>(`/api/v1/reconciliation-alerts/${alertId}/handle`, {
+    return apiRequest<ReconciliationAlertDto>(`/reconciliation-alerts/${alertId}/handle`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
