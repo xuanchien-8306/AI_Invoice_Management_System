@@ -27,6 +27,7 @@ import com.aims.modules.invoice.entity.InvoiceTaxSummary;
 import com.aims.modules.invoice.entity.InvoiceType;
 import com.aims.modules.invoice.entity.PaymentStatus;
 import com.aims.modules.invoice.entity.ProcessingStatus;
+import com.aims.modules.invoice.event.InvoiceDataChangedEvent;
 import com.aims.modules.invoice.repository.InvoiceItemRepository;
 import com.aims.modules.invoice.repository.InvoiceRepository;
 import com.aims.modules.invoice.repository.InvoiceRevisionRepository;
@@ -41,6 +42,7 @@ import com.aims.modules.user.repository.UserRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -81,6 +83,7 @@ public class InvoiceService {
     private final UserRepository userRepository;
     private final FileService fileService;
     private final AuditService auditService;
+    private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
 
     public InvoiceService(
@@ -96,6 +99,7 @@ public class InvoiceService {
             UserRepository userRepository,
             FileService fileService,
             AuditService auditService,
+            ApplicationEventPublisher eventPublisher,
             ObjectMapper objectMapper
     ) {
         this.invoiceRepository = invoiceRepository;
@@ -110,6 +114,7 @@ public class InvoiceService {
         this.userRepository = userRepository;
         this.fileService = fileService;
         this.auditService = auditService;
+        this.eventPublisher = eventPublisher;
         this.objectMapper = objectMapper;
     }
 
@@ -341,6 +346,7 @@ public class InvoiceService {
 
         InvoiceDetailResponse after = getInvoiceDetail(id);
         auditService.record("INVOICE", id.toString(), "UPDATE_INVOICE", false, actorId, actorRole, before, after, null);
+        eventPublisher.publishEvent(new InvoiceDataChangedEvent(id, actorId, actorRole));
         return after;
     }
 

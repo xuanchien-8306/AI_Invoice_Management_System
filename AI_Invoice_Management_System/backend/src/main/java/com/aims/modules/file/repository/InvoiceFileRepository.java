@@ -12,5 +12,7 @@ public interface InvoiceFileRepository extends JpaRepository<InvoiceFile, UUID> 
 
     boolean existsBySha256HashAndInvoiceIdNot(String sha256Hash, UUID invoiceId);
 
+    List<InvoiceFile> findBySha256HashAndInvoiceIdNot(String sha256Hash, UUID invoiceId);
+
     int countByInvoiceId(UUID invoiceId);
 }
