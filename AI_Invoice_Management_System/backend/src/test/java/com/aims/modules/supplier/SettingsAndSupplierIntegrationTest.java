@@ -75,6 +75,11 @@ class SettingsAndSupplierIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbcTemplate.execute("DELETE FROM invoice_files");
+        jdbcTemplate.execute("DELETE FROM invoice_revisions");
+        jdbcTemplate.execute("DELETE FROM invoice_tax_summaries");
+        jdbcTemplate.execute("DELETE FROM invoice_items");
+        jdbcTemplate.execute("DELETE FROM invoices");
         bankAccountRepository.deleteAll();
         supplierRepository.deleteAll();
         refreshTokenRepository.deleteAll();
