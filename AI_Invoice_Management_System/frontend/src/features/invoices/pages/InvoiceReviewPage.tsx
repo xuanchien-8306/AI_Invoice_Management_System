@@ -28,6 +28,7 @@ import { ConfirmDialog, Modal } from '../../../components/ui/Modal';
 import { EmptyState, ErrorState, LoadingState } from '../../../components/ui/States';
 import { Icon } from '../../../components/ui/Icon';
 import { useToast } from '../../../components/ui/Toast';
+import { AiAndReconciliationPanel } from '../components/AiAndReconciliationPanel';
 
 export function InvoiceReviewPage() {
   const { id } = useParams();
@@ -651,6 +652,14 @@ export function InvoiceReviewPage() {
               )}
             </div>
           )}
+
+          <AiAndReconciliationPanel
+            invoice={invoice}
+            isAccountant={isAccountant}
+            isLocked={isLocked}
+            onInvoiceUpdated={hydrateForm}
+            onReloadInvoice={loadData}
+          />
         </div>
       </div>
 

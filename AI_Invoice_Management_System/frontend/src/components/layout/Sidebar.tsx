@@ -11,6 +11,7 @@ interface SidebarProps {
 const primaryNav = [
   { to: '/', label: 'Tổng quan', icon: 'dashboard', end: true },
   { to: '/invoices', label: 'Hóa đơn', icon: 'description' },
+  { to: '/reconciliation', label: 'Cảnh báo đối soát', icon: 'rule' },
   { to: '/suppliers', label: 'Nhà cung cấp', icon: 'storefront' },
   { to: '/approvals', label: 'Chờ phê duyệt', icon: 'fact_check', showBadge: true },
   { to: '/payments', label: 'Thanh toán', icon: 'payments' },

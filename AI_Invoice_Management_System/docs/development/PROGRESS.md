@@ -86,3 +86,51 @@ Tài liệu này theo dõi tiến độ triển khai thực tế của dự án 
 
 ### 4. Lỗi đã phát hiện và xử lý trong quá trình làm
 - `InvoiceService.verifyInvoice()` và `voidInvoice()` ban đầu trả về `InvoiceDetailResponse` chụp trước khi lưu `InvoiceRevision` khiến `revisionCount` bị chậm 1 đơn vị → đã sửa gọi lại `getInvoiceDetail(id)` sau `saveRevision()`.
+
+
+---
+
+## Giai đoạn 4 — AI Extraction (Mock AI) + Reconciliation 3 Lớp (HOÀN THÀNH — 2026-12-31)
+
+### 1. Chức năng đã hoàn thành
+
+- **Backend Module AI Extraction (`com.aims.modules.ai`):**
+  - Thiết kế theo **Adapter Pattern** (`AiExtractionProvider` interface + `MockAiExtractionProvider` implementation), đánh dấu rõ kết quả giả lập (`simulated=true`, thông báo pháp lý tiếng Việt) để thay bằng PaddleOCR / Gemini / OpenAI sau này mà không sửa nghiệp vụ chính.
+  - Hỗ trợ 9 kịch bản xác định phục vụ kiểm thử & demo: `COMPLETE_VALID`, `MISSING_TAX_CODE`, `MISSING_ISSUE_DATE`, `INVALID_DATE_FORMAT`, `TOTAL_MISMATCH`, `INVALID_TAX_RATE`, `MULTI_LINE_MULTI_VAT`, `SUPPLIER_MISMATCH`, `SIMULATE_FAILURE`.
+  - Lưu trữ đầy đủ vào các bảng `ai_extraction_jobs`, `ai_extraction_results` (bất biến theo `attempt_no`), `ai_field_evaluations` (độ chính xác từng trường), `ai_usage_logs` (kiểm soát hạn mức tháng `monthly_ai_call_limit`), và ghi `AuditService`.
+  - **Không tự động ghi đè** dữ liệu hóa đơn gốc khi AI trích xuất; chỉ áp dụng khi kế toán xác nhận (`confirmApply=true`), không bao giờ tự động `VERIFIED` hay `APPROVED`.
+  - Confidence Score thống nhất trong khoảng `0.000–1.000` (Backend) và hiển thị `%` (Frontend) với phân cấp Tin cậy cao (≥ 85%), Cần kiểm tra (60–84%), Thiếu dữ liệu (< 60% / null).
+- **Backend Reconciliation Engine 3 Lớp (`com.aims.modules.invoice.reconciliation`):**
+  - **Lớp 1 (`RULE_L1`):** Trùng file SHA-256 (`REC_FILE_DUPLICATE`), Hard Duplicate `(MST bán + Ký hiệu + Số HĐ)` (`REC_INVOICE_DUPLICATE`), sai MST người mua (`REC_BUYER_TAX_CODE_MISMATCH`), sai định dạng MST người bán, thiếu trường bắt buộc, ngày không hợp lệ, thuế suất không hợp lệ, sai lệch công thức dòng hàng/VAT/tổng cộng theo ngưỡng làm tròn `rounding_tolerance_vnd` (≤ 5 VND → `INFO`, > 5 VND → `CRITICAL SOFT_OVERRIDE`).
+  - **Lớp 2 (`CROSS_AI_L2`):** NCC không tồn tại, NCC bị `BLACKLISTED`/`INACTIVE`/`SUSPENDED`, tên/MST lệch hồ sơ NCC, STK trên hóa đơn chưa `VERIFIED`, Soft Duplicate (cùng MST bán + ngày lập + tổng tiền), bất thường giá trị (> 2.5x trung bình lịch sử NCC), độ tin cậy AI trường trọng yếu < 85%, chênh lệch giữa số liệu AI và số liệu xác nhận.
+  - **Lớp 3 (Human Only):** Hiển thị ghi chú nhắc nhở pháp lý, không tự kết luận hợp pháp/gian lận.
+  - Chống tạo cảnh báo trùng lặp khi chạy đối soát lại; tự động `RESOLVED` cảnh báo cũ khi đã sửa dữ liệu gốc; chặn tuyệt đối override `HARD_BLOCK` (`400 HARD_BLOCK_CANNOT_OVERRIDE`), bắt buộc lý do ≥ 10 ký tự cho `SOFT_OVERRIDE`.
+  - Tự động chạy lại đối soát qua `InvoiceDataChangedEvent` mỗi khi kế toán lưu hóa đơn hoặc áp dụng dữ liệu AI.
+- **Database Migration:** Tái sử dụng 100% 5 bảng trong `V4__init_ai_and_reconciliation.sql`, không cần tạo migration mới; xác minh `ddl-auto=validate` thành công trên PostgreSQL 16.
+- **Frontend:**
+  - Tạo [aiReconciliationApi.ts](../../frontend/src/services/api/aiReconciliationApi.ts) và [AiAndReconciliationPanel.tsx](../../frontend/src/features/invoices/components/AiAndReconciliationPanel.tsx).
+  - Kết nối API thật cho [AiResultPage.tsx](../../frontend/src/features/invoices/pages/AiResultPage.tsx) (bỏ dữ liệu Mock) và tích hợp bảng AI + Đối soát 3 lớp vào màn hình Split-Screen [InvoiceReviewPage.tsx](../../frontend/src/features/invoices/pages/InvoiceReviewPage.tsx).
+  - Bổ sung màn hình danh sách cảnh báo đối soát [ReconciliationAlertsPage.tsx](../../frontend/src/features/invoices/pages/ReconciliationAlertsPage.tsx) tại route `/reconciliation` và menu Sidebar.
+
+### 2. API đã triển khai
+
+- `POST /api/v1/invoices/{invoiceId}/ai-extraction` (alias `/retry`) — Yêu cầu trích xuất AI (`ACCOUNTANT`).
+- `GET /api/v1/invoices/{invoiceId}/ai-extraction` — Lấy kết quả trích xuất AI mới nhất (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/invoices/{invoiceId}/ai-extraction/history` — Lịch sử các lần trích xuất AI (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/ai-extraction/jobs/{jobId}` — Kiểm tra trạng thái AI Job (`ACCOUNTANT`, `MANAGER`).
+- `POST /api/v1/invoices/{invoiceId}/ai-extraction/evaluate` — Lưu đánh giá độ chính xác trường AI (`ACCOUNTANT`).
+- `POST /api/v1/invoices/{invoiceId}/ai-extraction/apply` — Áp dụng dữ liệu AI sau khi kế toán xác nhận (`ACCOUNTANT`).
+- `POST /api/v1/invoices/{invoiceId}/reconciliation` (alias `/rerun`) — Chạy đối soát 3 lớp (`ACCOUNTANT`).
+- `GET /api/v1/invoices/{invoiceId}/reconciliation` — Xem kết quả đối soát và cảnh báo của hóa đơn (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/reconciliation/alerts` — Danh sách cảnh báo đối soát toàn hệ thống có tìm kiếm, lọc, phân trang (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/reconciliation/alerts/{alertId}` — Chi tiết cảnh báo đối soát (`ACCOUNTANT`, `MANAGER`).
+- `POST /api/v1/reconciliation-alerts/{alertId}/handle` (alias `PATCH /api/v1/reconciliation/alerts/{alertId}/resolve`) — Xử lý cảnh báo `ACKNOWLEDGE` / `OVERRIDE` (`ACCOUNTANT`).
+
+### 3. Kết quả kiểm thử
+
+- **Backend Unit + Integration Tests (PostgreSQL 16 thật `aims_test` + Flyway V1–V7 + `ddl-auto=validate`):** `28/28 PASSED` (`BUILD SUCCESSFUL`), bao gồm `MockAiExtractionProviderUnitTest` (4 tests) và `AiAndReconciliationIntegrationTest` (2 full end-to-end tests: Upload → Mock AI → History/Failure → Evaluate → Apply → 3-Layer Reconciliation → Hard/Soft Duplicate → Rounding Tolerance → Handle Alert & RBAC).
+- **Frontend Production Build:** `tsc -b && vite build` — PASS (0 lỗi).
+
+### 4. Công việc tiếp theo
+
+- **Giai đoạn 5:** Approval Workflow (SoD — chống tự phê duyệt, khóa dữ liệu sau duyệt, Revoke Approval) và Payment Management (thanh toán nhiều đợt, Idempotency-Key, khóa bi quan/lạc quan, Void Payment).

@@ -10,6 +10,7 @@ import { InvoicesListPage } from '../features/invoices/pages/InvoicesListPage';
 import { InvoiceUploadPage } from '../features/invoices/pages/InvoiceUploadPage';
 import { InvoiceReviewPage } from '../features/invoices/pages/InvoiceReviewPage';
 import { AiResultPage } from '../features/invoices/pages/AiResultPage';
+import { ReconciliationAlertsPage } from '../features/invoices/pages/ReconciliationAlertsPage';
 import { SuppliersListPage } from '../features/suppliers/pages/SuppliersListPage';
 import { SupplierFormPage } from '../features/suppliers/pages/SupplierFormPage';
 import { SupplierDetailPage } from '../features/suppliers/pages/SupplierDetailPage';
@@ -41,6 +42,7 @@ export function App() {
                       <Route path="/invoices/upload" element={<InvoiceUploadPage />} />
                       <Route path="/invoices/:id" element={<InvoiceReviewPage />} />
                       <Route path="/invoices/:id/ai-result" element={<AiResultPage />} />
+                      <Route path="/reconciliation" element={<ReconciliationAlertsPage />} />
 
                       {/* Suppliers (Connected to real Backend API) */}
                       <Route path="/suppliers" element={<SuppliersListPage />} />
