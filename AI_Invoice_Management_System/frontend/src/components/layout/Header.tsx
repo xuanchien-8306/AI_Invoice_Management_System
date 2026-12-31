@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { BreadcrumbItem, NotificationItem } from '../../types/common';
 import { useAuth } from '../../features/auth/context/AuthContext';
+import { FINANCIAL_ROLES, hasAllowedRole } from '../../features/auth/rbac';
 import { Icon } from '../ui/Icon';
 import { Button } from '../ui/Button';
 
@@ -96,27 +97,29 @@ export function Header({
       </div>
 
       <div className="flex items-center gap-3 shrink-0">
-        <form
-          role="search"
-          onSubmit={handleSearch}
-          className="hidden md:flex items-center w-64 xl:w-80 bg-surface border border-outline-subtle rounded-md px-3 py-2 focus-within:border-primary"
-        >
-          <button
-            type="submit"
-            aria-label="Tìm kiếm"
-            className="text-on-surface-muted flex items-center mr-2"
+        {hasAllowedRole(user?.role, FINANCIAL_ROLES) && (
+          <form
+            role="search"
+            onSubmit={handleSearch}
+            className="hidden md:flex items-center w-64 xl:w-80 bg-surface border border-outline-subtle rounded-md px-3 py-2 focus-within:border-primary"
           >
-            <Icon name="search" />
-          </button>
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Tìm kiếm hóa đơn hoặc nhà cung cấp"
-            placeholder="Tìm số hóa đơn, MST, nhà cung cấp..."
-            className="w-full bg-transparent border-0 p-0 font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:ring-0"
-          />
-        </form>
+            <button
+              type="submit"
+              aria-label="Tìm kiếm"
+              className="text-on-surface-muted flex items-center mr-2"
+            >
+              <Icon name="search" />
+            </button>
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Tìm kiếm hóa đơn hoặc nhà cung cấp"
+              placeholder="Tìm số hóa đơn, MST, nhà cung cấp..."
+              className="w-full bg-transparent border-0 p-0 font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:ring-0"
+            />
+          </form>
+        )}
 
         {/* Notifications Dropdown */}
         <div className="relative">

@@ -231,3 +231,27 @@ Tài liệu này theo dõi tiến độ triển khai thực tế của dự án 
 ### 4. Công việc tiếp theo
 
 - Tích hợp **PaddleOCR (chạy local trên CPU)** hoặc **Gemini/OpenAI Vision** qua `AiExtractionProvider` Adapter Pattern khi sẵn sàng triển khai OCR thực tế; kiểm thử E2E toàn hệ thống và tối ưu triển khai Docker Compose đầy đủ.
+
+
+---
+
+## Hoàn thiện Phân quyền (RBAC Menu & Route) & Sửa lỗi tải dữ liệu 4 trang (HOÀN THÀNH — 2026-12-31)
+
+### 1. Nguyên nhân gốc phát hiện được
+1. **Sidebar & Routes chưa áp dụng RBAC:** Mọi Role (`ADMIN`, `ACCOUNTANT`, `MANAGER`) đều thấy toàn bộ menu và truy cập trực tiếp được mọi URL, khiến `ADMIN` khi mở `/payments`, `/approvals`, `/reconciliation`, `/invoices`, `/reports` nhận `403 Forbidden` từ Backend và hiển thị lỗi không tải được dữ liệu.
+2. **Trùng prefix `/api/v1` trước đó + Tiến trình Backend chạy từ 14:28 (trước Giai đoạn 6):** Trước commit `ea0e814`, `aiReconciliationApi.ts` và `approvalPaymentApi.ts` nối dư `/api/v1` lên `API_BASE_URL` (đã chứa `/api/v1`); đồng thời tiến trình Java đang chạy trên cổng `8080` được khởi động từ `14:28:59` (trước khi có các API Giai đoạn 6 như `/dashboard/summary`) nên cần khởi động lại Backend (`.\run-backend.ps1`) để nạp các endpoint mới nhất.
+3. **Refresh Token Race Condition & Safe Retry trong `apiClient.ts`:** Nhiều request song song (`Promise.all`) gặp `401` cùng lúc có thể gọi `/auth/refresh` đồng thời gây xung đột Refresh Token Rotation; chưa khóa retry tự động đối với các request ghi dữ liệu không có `Idempotency-Key`.
+
+### 2. Thay đổi đã thực hiện
+- **Phân quyền dùng chung Frontend:**
+  - Tạo [rbac.ts](../../frontend/src/features/auth/rbac.ts) và [ProtectedRoute.tsx](../../frontend/src/features/auth/components/ProtectedRoute.tsx) làm nguồn chuẩn duy nhất cho menu & route khớp 100% `@PreAuthorize` ở Backend.
+  - Cập nhật [Sidebar.tsx](../../frontend/src/components/layout/Sidebar.tsx), [Header.tsx](../../frontend/src/components/layout/Header.tsx) (ẩn ô tìm hóa đơn với `ADMIN`), và [App.tsx](../../frontend/src/app/App.tsx) (bọc `ProtectedRoute` cho toàn bộ route; `ADMIN` không thấy menu và bị chặn `403` khi nhập trực tiếp `/reports`, `/payments`, `/approvals`, `/reconciliation`, `/invoices`; `ACCOUNTANT`/`MANAGER` không thấy và không vào được `/users`).
+- **Xử lý lỗi & Refresh Token an toàn:**
+  - Cập nhật [apiClient.ts](../../frontend/src/services/api/apiClient.ts): thêm khóa `refreshInFlight` chống race condition khi refresh token song song, chỉ auto-retry `GET`/`HEAD` hoặc request có `Idempotency-Key`, bổ sung thông báo lỗi tiếng Việt rõ ràng cho `401`/`403`/`404`/`500` và log chẩn đoán an toàn (không log token/mật khẩu).
+- **Backend Alias & Kiểm thử RBAC:**
+  - Cập nhật [ReconciliationController.java](../../backend/src/main/java/com/aims/modules/invoice/reconciliation/controller/ReconciliationController.java) hỗ trợ đồng thời `/api/v1/reconciliation/alerts` và `/api/v1/reconciliation-alerts`.
+  - Bổ sung `rbacMatrixBlocksUnauthorizedRolesAcrossAllCoreEndpoints` trong [DashboardReportsAuditNotificationIntegrationTest.java](../../backend/src/test/java/com/aims/backend/src/test/java/com/aims/modules/report/DashboardReportsAuditNotificationIntegrationTest.java).
+
+### 3. Kết quả kiểm thử
+- **Backend Unit + Integration Tests (PostgreSQL 16 thật `aims_test` + Flyway V1–V7 + `ddl-auto=validate`):** `34/34 PASSED` (`BUILD SUCCESSFUL`).
+- **Frontend Production Build:** `npx tsc -b && npm run build` — **PASS** (`✓ 84 modules transformed`, 0 lỗi).

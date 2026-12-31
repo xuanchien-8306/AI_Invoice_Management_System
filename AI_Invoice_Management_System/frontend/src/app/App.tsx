@@ -2,6 +2,13 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '../components/ui/Toast';
 import { AppStoreProvider } from '../services/mock/mockStore';
 import { AuthProvider } from '../features/auth/context/AuthContext';
+import { ProtectedRoute } from '../features/auth/components/ProtectedRoute';
+import {
+  ACCOUNTANT_ONLY,
+  ADMIN_ONLY,
+  ALL_ROLES,
+  FINANCIAL_ROLES,
+} from '../features/auth/rbac';
 import { AppLayout } from '../components/layout/AppLayout';
 import { NotFoundPage } from '../components/layout/NotFoundPage';
 import { LoginPage } from '../features/auth/pages/LoginPage';
@@ -35,39 +42,158 @@ export function App() {
                 element={
                   <AppLayout>
                     <Routes>
-                      <Route path="/" element={<DashboardPage />} />
+                      <Route
+                        path="/"
+                        element={
+                          <ProtectedRoute allowedRoles={ALL_ROLES}>
+                            <DashboardPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Invoices */}
-                      <Route path="/invoices" element={<InvoicesListPage />} />
-                      <Route path="/invoices/upload" element={<InvoiceUploadPage />} />
-                      <Route path="/invoices/:id" element={<InvoiceReviewPage />} />
-                      <Route path="/invoices/:id/ai-result" element={<AiResultPage />} />
-                      <Route path="/reconciliation" element={<ReconciliationAlertsPage />} />
+                      {/* Invoices & Reconciliation (ACCOUNTANT, MANAGER) */}
+                      <Route
+                        path="/invoices"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <InvoicesListPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/invoices/upload"
+                        element={
+                          <ProtectedRoute allowedRoles={ACCOUNTANT_ONLY}>
+                            <InvoiceUploadPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/invoices/:id"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <InvoiceReviewPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/invoices/:id/ai-result"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <AiResultPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/reconciliation"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <ReconciliationAlertsPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Suppliers (Connected to real Backend API) */}
-                      <Route path="/suppliers" element={<SuppliersListPage />} />
-                      <Route path="/suppliers/new" element={<SupplierFormPage />} />
-                      <Route path="/suppliers/:id" element={<SupplierDetailPage />} />
-                      <Route path="/suppliers/:id/edit" element={<SupplierFormPage />} />
+                      {/* Suppliers (Read: ALL, Create/Edit: ACCOUNTANT) */}
+                      <Route
+                        path="/suppliers"
+                        element={
+                          <ProtectedRoute allowedRoles={ALL_ROLES}>
+                            <SuppliersListPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/suppliers/new"
+                        element={
+                          <ProtectedRoute allowedRoles={ACCOUNTANT_ONLY}>
+                            <SupplierFormPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/suppliers/:id"
+                        element={
+                          <ProtectedRoute allowedRoles={ALL_ROLES}>
+                            <SupplierDetailPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/suppliers/:id/edit"
+                        element={
+                          <ProtectedRoute allowedRoles={ACCOUNTANT_ONLY}>
+                            <SupplierFormPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Approvals */}
-                      <Route path="/approvals" element={<ApprovalsListPage />} />
-                      <Route path="/approvals/:id" element={<ApprovalDetailPage />} />
+                      {/* Approvals (ACCOUNTANT: view, MANAGER: approve/reject/revoke) */}
+                      <Route
+                        path="/approvals"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <ApprovalsListPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/approvals/:id"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <ApprovalDetailPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Payments */}
-                      <Route path="/payments" element={<PaymentsPage />} />
+                      {/* Payments (ACCOUNTANT: create/void, MANAGER: view) */}
+                      <Route
+                        path="/payments"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <PaymentsPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Reports */}
-                      <Route path="/reports" element={<ReportsPage />} />
+                      {/* Reports (ACCOUNTANT, MANAGER only — hidden & blocked for ADMIN) */}
+                      <Route
+                        path="/reports"
+                        element={
+                          <ProtectedRoute allowedRoles={FINANCIAL_ROLES}>
+                            <ReportsPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Audit Log */}
-                      <Route path="/audit" element={<AuditLogPage />} />
+                      {/* Audit Log (ALL — ACCOUNTANT scoped to own records at Backend) */}
+                      <Route
+                        path="/audit"
+                        element={
+                          <ProtectedRoute allowedRoles={ALL_ROLES}>
+                            <AuditLogPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* Users & RBAC */}
-                      <Route path="/users" element={<UsersPage />} />
+                      {/* Users & RBAC (ADMIN only) */}
+                      <Route
+                        path="/users"
+                        element={
+                          <ProtectedRoute allowedRoles={ADMIN_ONLY}>
+                            <UsersPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
-                      {/* System Settings (Connected to real Backend API) */}
-                      <Route path="/settings" element={<SettingsPage />} />
+                      {/* System Settings (ALL read, ADMIN write) */}
+                      <Route
+                        path="/settings"
+                        element={
+                          <ProtectedRoute allowedRoles={ALL_ROLES}>
+                            <SettingsPage />
+                          </ProtectedRoute>
+                        }
+                      />
 
                       {/* 404 */}
                       <Route path="*" element={<NotFoundPage />} />

@@ -56,7 +56,7 @@ public class ReconciliationController {
         return ApiResponse.ok(reconciliationService.getInvoiceReconciliation(invoiceId));
     }
 
-    @GetMapping("/reconciliation/alerts")
+    @GetMapping({"/reconciliation/alerts", "/reconciliation-alerts"})
     @PreAuthorize("hasAnyRole('ACCOUNTANT', 'MANAGER')")
     public ApiResponse<PageResponse<ReconciliationAlertResponse>> listAlerts(
             @RequestParam(required = false) AlertSeverity severity,
@@ -79,7 +79,7 @@ public class ReconciliationController {
         ));
     }
 
-    @GetMapping("/reconciliation/alerts/{alertId}")
+    @GetMapping({"/reconciliation/alerts/{alertId}", "/reconciliation-alerts/{alertId}"})
     @PreAuthorize("hasAnyRole('ACCOUNTANT', 'MANAGER')")
     public ApiResponse<ReconciliationAlertResponse> getAlertDetail(@PathVariable UUID alertId) {
         return ApiResponse.ok(reconciliationService.getAlertDetail(alertId));

@@ -301,6 +301,37 @@ class DashboardReportsAuditNotificationIntegrationTest {
                 .andExpect(jsonPath("$.data.unreadCount").value(0));
     }
 
+    @Test
+    void rbacMatrixBlocksUnauthorizedRolesAcrossAllCoreEndpoints() throws Exception {
+        // ADMIN is strictly blocked from financial pages/APIs (invoices, payments, reconciliation, reports)
+        mockMvc.perform(get("/api/v1/invoices").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/payments").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/reconciliation/alerts").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/reconciliation-alerts").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/reports/expenses").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/reports/input-vat").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/reports/suppliers").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isForbidden());
+
+        // ACCOUNTANT & MANAGER are blocked from ADMIN user management
+        mockMvc.perform(get("/api/v1/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + accountantToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
+                .andExpect(status().isForbidden());
+
+        // Both alias paths for reconciliation alerts work for ACCOUNTANT & MANAGER
+        mockMvc.perform(get("/api/v1/reconciliation-alerts").header(HttpHeaders.AUTHORIZATION, "Bearer " + accountantToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/reconciliation/alerts").header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
+                .andExpect(status().isOk());
+    }
+
     private String createInvoice(String series, String number, LocalDate issueDate, LocalDate dueDate, String taxCode, BigDecimal amount) throws Exception {
         SaveInvoiceRequest req = new SaveInvoiceRequest(
                 supplier.getId(), category.getId(), InvoiceType.STANDARD, null,

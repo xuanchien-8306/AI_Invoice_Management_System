@@ -1,4 +1,6 @@
 import { NavLink } from 'react-router-dom';
+import { useAuth } from '../../features/auth/context/AuthContext';
+import { ADMIN_NAV_ITEMS, hasAllowedRole, PRIMARY_NAV_ITEMS } from '../../features/auth/rbac';
 import { Icon } from '../ui/Icon';
 import { NumericBadge } from '../ui/Badge';
 
@@ -8,23 +10,14 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-const primaryNav = [
-  { to: '/', label: 'Tổng quan', icon: 'dashboard', end: true },
-  { to: '/invoices', label: 'Hóa đơn', icon: 'description' },
-  { to: '/reconciliation', label: 'Cảnh báo đối soát', icon: 'rule' },
-  { to: '/suppliers', label: 'Nhà cung cấp', icon: 'storefront' },
-  { to: '/approvals', label: 'Chờ phê duyệt', icon: 'fact_check', showBadge: true },
-  { to: '/payments', label: 'Thanh toán', icon: 'payments' },
-  { to: '/reports', label: 'Báo cáo', icon: 'bar_chart' },
-  { to: '/audit', label: 'Nhật ký hoạt động', icon: 'history' },
-];
-
-const adminNav = [
-  { to: '/users', label: 'Quản lý người dùng', icon: 'group' },
-  { to: '/settings', label: 'Cài đặt', icon: 'settings' },
-];
-
 export function Sidebar({ pendingApprovalsCount, mobileOpen, onCloseMobile }: SidebarProps) {
+  const { user } = useAuth();
+  const visiblePrimaryNav = PRIMARY_NAV_ITEMS.filter((item) =>
+    hasAllowedRole(user?.role, item.allowedRoles),
+  );
+  const visibleAdminNav = ADMIN_NAV_ITEMS.filter((item) =>
+    hasAllowedRole(user?.role, item.allowedRoles),
+  );
   const navContent = (
     <aside className="w-sidebar-w shrink-0 min-h-screen bg-surface-card border-r border-outline-subtle flex flex-col justify-between">
       <div className="flex flex-col">
@@ -55,7 +48,7 @@ export function Sidebar({ pendingApprovalsCount, mobileOpen, onCloseMobile }: Si
 
         {/* Main Navigation */}
         <nav aria-label="Điều hướng chính" className="p-3 flex flex-col gap-1">
-          {primaryNav.map((item) => (
+          {visiblePrimaryNav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -86,9 +79,9 @@ export function Sidebar({ pendingApprovalsCount, mobileOpen, onCloseMobile }: Si
             </NavLink>
           ))}
 
-          <div className="my-2 border-t border-outline-subtle" />
+          {visibleAdminNav.length > 0 && <div className="my-2 border-t border-outline-subtle" />}
 
-          {adminNav.map((item) => (
+          {visibleAdminNav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

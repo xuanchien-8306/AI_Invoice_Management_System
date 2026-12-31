@@ -49,33 +49,68 @@ export function clearStoredTokens(): void {
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
 async function tryRefreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
   const refreshToken = getStoredRefreshToken();
   if (!refreshToken) return null;
 
-  try {
-    const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ refreshToken }),
-    });
-    if (!res.ok) {
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        clearStoredTokens();
+        return null;
+      }
+      const json = (await res.json()) as ApiResponse<{
+        accessToken: string;
+        refreshToken: string;
+      }>;
+      if (json.success && json.data?.accessToken) {
+        storeTokens(json.data.accessToken, json.data.refreshToken);
+        return json.data.accessToken;
+      }
       clearStoredTokens();
       return null;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
     }
-    const json = (await res.json()) as ApiResponse<{
-      accessToken: string;
-      refreshToken: string;
-    }>;
-    if (json.success && json.data?.accessToken) {
-      storeTokens(json.data.accessToken, json.data.refreshToken);
-      return json.data.accessToken;
-    }
-    return null;
-  } catch {
-    return null;
+  })();
+
+  return refreshInFlight;
+}
+
+function getFriendlyStatusMessage(status: number): string {
+  switch (status) {
+    case 401:
+      return 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.';
+    case 403:
+      return 'Bạn không có quyền truy cập chức năng hoặc dữ liệu này.';
+    case 404:
+      return 'Không tìm thấy dữ liệu hoặc endpoint API tương ứng. Hãy kiểm tra Backend đã khởi động lại bản mới nhất chưa.';
+    case 500:
+      return 'Hệ thống gặp sự cố xử lý ở máy chủ. Vui lòng thử lại sau.';
+    default:
+      return `Yêu cầu thất bại (HTTP ${status})`;
   }
+}
+
+function canSafelyRetryAfterRefresh(options: RequestInit): boolean {
+  const method = (options.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return true;
+  const headers = options.headers as Record<string, string> | undefined;
+  if (!headers) return false;
+  return Object.keys(headers).some((k) => k.toLowerCase() === 'idempotency-key');
 }
 
 export async function apiRequest<T>(
@@ -109,7 +144,7 @@ export async function apiRequest<T>(
 
   if (res.status === 401 && !skipAuth && getStoredRefreshToken()) {
     const newToken = await tryRefreshAccessToken();
-    if (newToken) {
+    if (newToken && canSafelyRetryAfterRefresh(rest)) {
       token = newToken;
       res = await fetch(`${API_BASE_URL}${path}`, {
         ...rest,
@@ -127,9 +162,12 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok || !payload?.success) {
+    const method = (rest.method ?? 'GET').toUpperCase();
+    // Safe developer diagnostics (never logs tokens, credentials, or request payloads)
+    console.error(`[AIMS API] ${method} ${path} -> HTTP ${res.status}`, payload?.errorCode ?? '');
     throw new ApiError(
       res.status,
-      payload?.message || `Yêu cầu thất bại (HTTP ${res.status})`,
+      payload?.message || getFriendlyStatusMessage(res.status),
       payload?.errorCode,
       payload?.errors
     );
