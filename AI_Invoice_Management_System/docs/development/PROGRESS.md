@@ -182,3 +182,52 @@ Tài liệu này theo dõi tiến độ triển khai thực tế của dự án 
 ### 4. Công việc tiếp theo
 
 - **Giai đoạn 6:** Dashboard KPI thật, Báo cáo nghiệp vụ (AP Aging, Chi phí, VAT đầu vào, Tổng hợp NCC + xuất Excel/CSV), Nhật ký kiểm toán (Audit Log UI), và Thông báo (Notifications).
+
+
+---
+
+## Giai đoạn 6 — Dashboard KPI thật, 4 Báo cáo (+ CSV/XLSX), Audit Log UI & Notifications (HOÀN THÀNH — 2026-12-31)
+
+### 1. Chức năng đã hoàn thành
+
+- **Backend Dashboard KPI (`com.aims.modules.report`):**
+  - Truy vấn trực tiếp dữ liệu thật từ PostgreSQL (loại trừ hóa đơn `VOIDED`, không cộng trùng các đợt thanh toán).
+  - Phân quyền theo vai trò: `ACCOUNTANT` / `MANAGER` nhận phạm vi `FINANCIAL` (tổng hóa đơn, giá trị, chờ xử lý/chờ duyệt/đã duyệt, đã thanh toán/còn nợ, quá hạn, cảnh báo đối soát, biểu đồ tháng, top 5 NCC); `ADMIN` nhận phạm vi `SYSTEM` (người dùng, NCC, lượt gọi AI tháng, cảnh báo mở).
+- **Backend 4 Báo cáo nghiệp vụ + Xuất CSV/Excel (`ReportService`, `ReportExportService`):**
+  1. **AP Aging (Tuổi nợ phải trả):** phân nhóm `NOT_DUE`, `OVERDUE_1_15`, `OVERDUE_16_30`, `OVERDUE_OVER_30`, `NO_DUE_DATE`, xử lý chính xác hóa đơn thanh toán một phần.
+  2. **Báo cáo chi phí:** thống kê trước thuế, VAT, tổng tiền, đã thanh toán, còn nợ theo danh mục chi phí & khoảng ngày.
+  3. **Bảng kê VAT đầu vào:** chỉ tổng hợp hóa đơn `APPROVED` và chưa `VOIDED`, đọc trực tiếp từ `invoice_tax_summaries`.
+  4. **Báo cáo tổng hợp nhà cung cấp:** số hóa đơn, tổng giá trị, đã trả, còn nợ, số hóa đơn quá hạn theo NCC.
+  - **Xuất CSV:** UTF-8 có BOM (`0xEF 0xBB 0xBF`), tiêu đề tiếng Việt, **chống CSV Formula Injection** (`=`, `+`, `-`, `@`, `\t`, `\r`).
+  - **Xuất Excel (`.xlsx`):** dùng **Apache POI `poi-ooxml:5.4.0`** tạo workbook `.xlsx` thật với sheet đặt tên rõ ràng, header nổi bật, auto-filter, định dạng số VND (`#,##0`) và dòng tổng cộng.
+- **Backend Audit Log Query & Hash Chain Verification (`com.aims.modules.audit`):**
+  - Tra cứu phân trang + lọc (`fromDate`, `toDate`, `actorId`, `entityType`, `action`, `sensitivityLevel`, `query`), bảo toàn tuyệt đối tính append-only (không có API sửa/xóa).
+  - Kiểm soát RBAC: `ADMIN` & `MANAGER` xem toàn bộ + xuất CSV + xác minh chuỗi băm SHA-256 (`verify-chain`); `ACCOUNTANT` chỉ xem bản ghi của chính mình (`actorId == currentUserId`).
+- **Backend In-App Notifications (`com.aims.modules.notification`):**
+  - Tái sử dụng bảng `notifications` (`V5`), tích hợp sinh thông báo tự động từ `ApprovalService` (Submit, Approve, Request Revision, Reject, Revoke) và `PaymentService` (Payment Recorded, Void Payment).
+  - Kiểm soát quyền sở hữu thông báo (`403` nếu truy cập thông báo của người khác), hỗ trợ đếm chưa đọc, đánh dấu đã đọc và đánh dấu tất cả đã đọc.
+- **Database Migration:** Không cần tạo migration mới; tái sử dụng 100% schema `V1–V7` và xác minh `ddl-auto=validate` trên PostgreSQL 16.
+- **Frontend:**
+  - Tạo [reportingAuditNotificationApi.ts](../../frontend/src/services/api/reportingAuditNotificationApi.ts).
+  - Kết nối API thật (bỏ Mock Data) cho [DashboardPage.tsx](../../frontend/src/features/dashboard/pages/DashboardPage.tsx), [ReportsPage.tsx](../../frontend/src/features/reports/pages/ReportsPage.tsx), [AuditLogPage.tsx](../../frontend/src/features/audit/pages/AuditLogPage.tsx), [AppLayout.tsx](../../frontend/src/components/layout/AppLayout.tsx) và [Header.tsx](../../frontend/src/components/layout/Header.tsx) (chuông thông báo polling 30s + badge chưa đọc + điều hướng thẳng đến hóa đơn).
+
+### 2. API mới đã triển khai
+
+- `GET /api/v1/dashboard/summary` — KPI tổng quan theo vai trò (`Authenticated`).
+- `GET /api/v1/reports/ap-aging` — Báo cáo tuổi nợ phải trả (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/reports/expenses` — Báo cáo chi phí (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/reports/input-vat` — Bảng kê VAT đầu vào (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/reports/suppliers` — Báo cáo tổng hợp nhà cung cấp (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/reports/export?type=...&format=CSV|XLSX` — Xuất CSV (UTF-8 BOM) & Excel `.xlsx` (`ACCOUNTANT`, `MANAGER`).
+- `GET /api/v1/audit-logs`, `GET /api/v1/audit-logs/{id}` — Tra cứu Nhật ký kiểm toán (`ADMIN`, `MANAGER`, `ACCOUNTANT` chỉ xem bản ghi của mình).
+- `GET /api/v1/audit-logs/verify-chain`, `GET /api/v1/audit-logs/export` — Xác minh chuỗi băm SHA-256 & xuất CSV (`ADMIN`, `MANAGER`).
+- `GET /api/v1/notifications`, `GET /api/v1/notifications/unread-count`, `PATCH /api/v1/notifications/{id}/read`, `PATCH /api/v1/notifications/read-all` — Trung tâm thông báo In-App (`Authenticated`).
+
+### 3. Kết quả kiểm thử
+
+- **Backend Unit + Integration Tests (PostgreSQL 16 thật `aims_test` + Flyway V1–V7 + `ddl-auto=validate`):** `33/33 PASSED` (`BUILD SUCCESSFUL`), gồm `ReportExportUnitTest` (2 tests: CSV Formula Injection + UTF-8 BOM + parse ngược `.xlsx` bằng Apache POI) và `DashboardReportsAuditNotificationIntegrationTest` (kiểm thử toàn bộ Dashboard RBAC, 4 báo cáo, xuất CSV/XLSX, Audit Log RBAC + Verify Hash Chain, và Notifications ownership/read-all).
+- **Frontend Production Build:** `npx tsc -b && npm run build` — PASS (0 lỗi).
+
+### 4. Công việc tiếp theo
+
+- Tích hợp **PaddleOCR (chạy local trên CPU)** hoặc **Gemini/OpenAI Vision** qua `AiExtractionProvider` Adapter Pattern khi sẵn sàng triển khai OCR thực tế; kiểm thử E2E toàn hệ thống và tối ưu triển khai Docker Compose đầy đủ.
