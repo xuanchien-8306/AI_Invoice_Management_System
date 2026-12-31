@@ -8,18 +8,52 @@ import { FormInput } from '../../../components/ui/FormFields';
 import { Icon } from '../../../components/ui/Icon';
 import { useToast } from '../../../components/ui/Toast';
 
+interface DevSampleAccount {
+  role: 'ADMIN' | 'ACCOUNTANT' | 'MANAGER';
+  email: string;
+  password: string;
+}
+
+const DEV_SAMPLE_ACCOUNTS: readonly DevSampleAccount[] = import.meta.env.DEV
+  ? [
+      {
+        role: 'ADMIN',
+        email: 'admin@aims.local',
+        password: (import.meta.env.VITE_DEV_SEED_PASSWORD as string | undefined) || 'ChangeMe@123',
+      },
+      {
+        role: 'ACCOUNTANT',
+        email: 'accountant@aims.local',
+        password: (import.meta.env.VITE_DEV_SEED_PASSWORD as string | undefined) || 'ChangeMe@123',
+      },
+      {
+        role: 'MANAGER',
+        email: 'manager@aims.local',
+        password: (import.meta.env.VITE_DEV_SEED_PASSWORD as string | undefined) || 'ChangeMe@123',
+      },
+    ]
+  : [];
+
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { showToast } = useToast();
 
-  const [email, setEmail] = useState('admin@aims.local');
+  const [email, setEmail] = useState(import.meta.env.DEV ? 'admin@aims.local' : '');
   const [password, setPassword] = useState('');
+  const [selectedDevRole, setSelectedDevRole] = useState<DevSampleAccount['role'] | null>(null);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const from = (location.state as { from?: string } | null)?.from || '/settings';
+  const from = (location.state as { from?: string } | null)?.from || '/';
+
+  const handleSelectDevAccount = (account: DevSampleAccount) => {
+    setEmail(account.email);
+    setPassword(account.password);
+    setSelectedDevRole(account.role);
+    setError('');
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -91,31 +125,36 @@ export function LoginPage() {
           </Button>
         </form>
 
-        <div className="rounded-lg bg-surface border border-outline-subtle p-3.5 flex flex-col gap-2">
-          <span className="font-label text-label-md text-on-surface-muted">
-            Tài khoản môi trường phát triển (Dev):
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {[
-              { label: 'ADMIN', mail: 'admin@aims.local' },
-              { label: 'ACCOUNTANT', mail: 'accountant@aims.local' },
-              { label: 'MANAGER', mail: 'manager@aims.local' },
-            ].map((acc) => (
-              <button
-                key={acc.mail}
-                type="button"
-                onClick={() => setEmail(acc.mail)}
-                className="px-2.5 py-1 rounded-md bg-surface-card border border-outline-subtle hover:border-primary font-label text-[12px] text-on-surface"
-              >
-                {acc.label}: {acc.mail}
-              </button>
-            ))}
+        {import.meta.env.DEV && DEV_SAMPLE_ACCOUNTS.length > 0 && (
+          <div className="rounded-lg bg-surface border border-outline-subtle p-3.5 flex flex-col gap-2">
+            <span className="font-label text-label-md text-on-surface-muted">
+              Tài khoản môi trường phát triển (Dev):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {DEV_SAMPLE_ACCOUNTS.map((acc) => {
+                const isSelected = selectedDevRole === acc.role && email === acc.email;
+                return (
+                  <button
+                    key={acc.email}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectDevAccount(acc)}
+                    className={`px-2.5 py-1 rounded-md border font-label text-[12px] transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-primary-soft border-primary text-on-primary-soft'
+                        : 'bg-surface-card border-outline-subtle text-on-surface hover:border-primary'
+                    }`}
+                  >
+                    {acc.role}: {acc.email}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="font-body text-[12px] text-on-surface-muted">
+              Bấm vào tài khoản mẫu để tự động điền Email và Mật khẩu Dev, sau đó bấm Đăng nhập.
+            </span>
           </div>
-          <span className="font-body text-[12px] text-on-surface-muted">
-            Mật khẩu dev mặc định cấu hình qua biến môi trường <code>APP_SEED_DEV_PASSWORD</code>{' '}
-            (mặc định cục bộ: <code>ChangeMe@123</code>).
-          </span>
-        </div>
+        )}
       </Card>
     </div>
   );
